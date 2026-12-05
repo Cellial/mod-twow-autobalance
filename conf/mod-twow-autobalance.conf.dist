@@ -450,8 +450,8 @@ AutoBalance.CountGameMasters = 0
 #
 #    AutoBalance.Presets.Enable
 #        Description: Enable dynamic difficulty presets (Traveler, Adventurer, Veteran, Heroic,
-#                     and custom presets 4..9), live level/rate/boost/floor-ceiling overrides,
-#                     and TW_AB addon sync.
+#                     Mythic, Mythic+, and custom presets 4..9), live level/rate/boost/floor-ceiling
+#                     overrides, and TW_AB addon sync.
 #                     When 0, all instances behave identically to Adventurer (1) with no boosts.
 #        Default:     1 - (Enabled)
 
@@ -461,7 +461,7 @@ AutoBalance.Presets.Enable = 1
 #    AutoBalance.Presets.Default
 #        Description: Default preset ID applied to newly created scaled instances when the entering
 #                     player has not selected a preferred preset.
-#                     Built-in IDs: 0=Traveler, 1=Adventurer, 2=Veteran, 3=Heroic.
+#                     Built-in IDs: 0=Traveler, 1=Adventurer, 2=Veteran, 3=Heroic, 10=Mythic, 11=Mythic+.
 #                     Custom admin slots: 4..9 (loaded when AutoBalance.Preset.<id>.Name is set).
 #        Default:     1 - (Adventurer)
 
@@ -471,11 +471,13 @@ AutoBalance.Presets.Default = 1
 #    AutoBalance.Presets.AllowBoostToggles
 #        Description: Legacy setting (boost toggles were removed from the addon UI; presets apply
 #                     their configured XP, Gold, Rep, and Drop chance directly by default).
-#                     Built-in defaults:
-#                       0 Traveler  : 0.70x mobs, 0.75x bosses, 1.00x XP/Gold/Rep/Drop
-#                       1 Adventurer: 1.00x Normal Vanilla difficulty & rewards (default)
-#                       2 Veteran   : 1.50x/1.75x combat, 1.25x XP/Gold/Rep, +35% extra drop chance (0 extra boss rolls)
-#                       3 Heroic    : 2.25x/2.75x combat, 1.50x XP/Gold/Rep, +75% extra drop chance (0 extra boss rolls)
+#                     Built-in defaults (local Turtle WoW adaptation of DF S4 tiering and TWW S2 7%/level cadence):
+#                       0  Traveler  : 0.70x/0.70x mobs, 0.75x/0.75x bosses (HP/Dmg), 1.00x XP/Gold/Rep/Drop
+#                       1  Adventurer: 1.00x Normal Vanilla difficulty & rewards (default)
+#                       2  Veteran   : 1.35x/1.20x mobs, 1.50x/1.30x bosses, 1.20x XP/Gold/Rep, 1.25x Drop (0 extra rolls)
+#                       3  Heroic    : 1.85x/1.45x mobs, 2.15x/1.65x bosses, 1.45x XP/Gold/Rep, 1.55x Drop (1 extra roll)
+#                       10 Mythic    : 2.50x/1.75x mobs, 3.00x/2.00x bosses, 1.75x/1.85x/1.75x XP/Gold/Rep, 1.90x Drop (2 extra rolls)
+#                       11 Mythic+   : 3.50x/2.45x mobs, 4.20x/2.80x bosses, 2.15x/2.35x/2.10x XP/Gold/Rep, 2.25x Drop (3 extra rolls)
 #        Default:     0 - (Disabled)
 
 AutoBalance.Presets.AllowBoostToggles = 0
@@ -590,39 +592,39 @@ AutoBalance.Presets.MaxRewardMultiplier = 10.0
 #
 #    Custom Preset Slots (AutoBalance.Preset.<4..9>.*)
 #        Description: Optional custom presets (IDs 4..9) loaded whenever AutoBalance.Preset.<id>.Name
-#                     is non-empty. Built-in presets (0..3) can also be tuned via the same keys.
+#                     is non-empty. Built-in presets (0..3, 10..11) can also be tuned via the same keys.
 #                     LevelMode values: inherit, offset, fixed, player.
 #                     Note: XP, Gold, DropRate, and ExtraBossRolls act as boost values when
 #                     corresponding boost checkmarks are enabled.
 #
 #    Example (uncomment to enable custom preset slot 4):
-#    AutoBalance.Preset.4.Name = "Mythic"
-#    AutoBalance.Preset.4.Key = "mythic"
-#    AutoBalance.Preset.4.Color = "ff8000"
-#    AutoBalance.Preset.4.Mob.Health = 3.50
-#    AutoBalance.Preset.4.Mob.Damage = 2.35
-#    AutoBalance.Preset.4.Mob.Mana = 2.00
-#    AutoBalance.Preset.4.Mob.Armor = 1.50
-#    AutoBalance.Preset.4.Mob.CCDuration = 1.30
-#    AutoBalance.Preset.4.Mob.AttackSpeed = 0.82
-#    AutoBalance.Preset.4.Mob.Scale = 1.12
-#    AutoBalance.Preset.4.Mob.LevelMode = "player"
+#    AutoBalance.Preset.4.Name = "Nightmare"
+#    AutoBalance.Preset.4.Key = "nightmare"
+#    AutoBalance.Preset.4.Color = "ff3333"
+#    AutoBalance.Preset.4.Mob.Health = 4.25
+#    AutoBalance.Preset.4.Mob.Damage = 2.85
+#    AutoBalance.Preset.4.Mob.Mana = 1.75
+#    AutoBalance.Preset.4.Mob.Armor = 1.40
+#    AutoBalance.Preset.4.Mob.CCDuration = 1.25
+#    AutoBalance.Preset.4.Mob.AttackSpeed = 0.85
+#    AutoBalance.Preset.4.Mob.Scale = 1.15
+#    AutoBalance.Preset.4.Mob.LevelMode = "offset"
 #    AutoBalance.Preset.4.Mob.LevelValue = 4
-#    AutoBalance.Preset.4.Boss.Health = 4.50
-#    AutoBalance.Preset.4.Boss.Damage = 2.75
-#    AutoBalance.Preset.4.Boss.Mana = 2.25
-#    AutoBalance.Preset.4.Boss.Armor = 1.60
-#    AutoBalance.Preset.4.Boss.CCDuration = 1.35
-#    AutoBalance.Preset.4.Boss.AttackSpeed = 0.78
-#    AutoBalance.Preset.4.Boss.Scale = 1.22
-#    AutoBalance.Preset.4.Boss.LevelMode = "player"
+#    AutoBalance.Preset.4.Boss.Health = 5.25
+#    AutoBalance.Preset.4.Boss.Damage = 3.25
+#    AutoBalance.Preset.4.Boss.Mana = 1.90
+#    AutoBalance.Preset.4.Boss.Armor = 1.45
+#    AutoBalance.Preset.4.Boss.CCDuration = 1.28
+#    AutoBalance.Preset.4.Boss.AttackSpeed = 0.82
+#    AutoBalance.Preset.4.Boss.Scale = 1.25
+#    AutoBalance.Preset.4.Boss.LevelMode = "offset"
 #    AutoBalance.Preset.4.Boss.LevelValue = 5
-#    AutoBalance.Preset.4.XP = 2.25
-#    AutoBalance.Preset.4.Gold = 3.00
-#    AutoBalance.Preset.4.Rep = 2.00
-#    AutoBalance.Preset.4.DropRate = 2.25
-#    AutoBalance.Preset.4.ExtraBossRolls = 3
+#    AutoBalance.Preset.4.XP = 2.50
+#    AutoBalance.Preset.4.Gold = 2.75
+#    AutoBalance.Preset.4.Rep = 2.35
+#    AutoBalance.Preset.4.DropRate = 2.50
+#    AutoBalance.Preset.4.ExtraBossRolls = 4
 #    AutoBalance.Preset.4.MinBonusQuality = 3
 #    AutoBalance.Preset.4.BonusTokenId = 0
-#    AutoBalance.Preset.4.BonusTokenCount = 3
+#    AutoBalance.Preset.4.BonusTokenCount = 5
 #    AutoBalance.Preset.4.Respawn = 1.00

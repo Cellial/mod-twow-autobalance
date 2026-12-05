@@ -680,7 +680,7 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
     float presetRespawn = 1.0f;
     if (sABConfig.IsPresetsEnabled())
     {
-        AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+        AutoBalancePresetDefinition const preset = sABPresets.GetRankedPresetOrDefault(mapInfo.activePresetId, mapInfo.mythicPlusRank);
         AutoBalanceInstanceOverrides const& ovr = mapInfo.overrides;
         if (cInfo.isBoss)
         {

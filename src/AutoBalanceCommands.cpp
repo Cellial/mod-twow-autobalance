@@ -200,6 +200,8 @@ bool AutoBalanceCommandScript::CanExecuteCommand(ChatHandler* handler, char cons
         HandleInfo(handler);
     else if (sub == "preset")
         HandlePreset(handler, rest);
+    else if (sub == "rank")
+        HandleRank(handler, rest);
     else if (sub == "pref")
         HandlePref(handler, rest);
     else if (sub == "boost")
@@ -220,7 +222,7 @@ bool AutoBalanceCommandScript::CanExecuteCommand(ChatHandler* handler, char cons
         HandleReset(handler);
     else
     {
-        handler->SendSysMessage(".ab mapstat / creaturestat / getoffset / setoffset <N> / reload / info / preset [list|<id|key>] / pref <id|key> / levelshift <-3..+3|preset> [floor] [ceil] / level <mob|boss> <mode> [val] / rates <drop|rolls|xp|gold|rep|reset> [val] / tune ... / stats ... / sync / reset");
+        handler->SendSysMessage(".ab mapstat / creaturestat / getoffset / setoffset <N> / reload / info / preset [list|<id|key>] / rank <1..10> [<mapId>:<instanceId>] / pref <id|key> / levelshift <-3..+3|preset> [floor] [ceil] / level <mob|boss> <mode> [val] / rates <drop|rolls|xp|gold|rep|reset> [val] / tune ... / stats ... / sync / reset");
     }
 
     return false; // Handled / claimed
@@ -278,9 +280,15 @@ bool AutoBalanceCommandScript::HandleMapStat(ChatHandler* handler)
         mapInfo->isLevelScalingEnabled ? "ON" : "OFF", mapInfo->creatures.size()).c_str());
 
     AutoBalancePresetDefinition const activePreset = sABPresets.GetPresetOrDefault(mapInfo->activePresetId);
-    handler->SendSysMessage(AutoBalanceFormatting::StringFormat("Difficulty Preset: |cff{}{}|r (ID: {}, Key: {}) - Boss Killed: {}",
+    std::string rankSuffix;
+    if (activePreset.id == AB_MYTHIC_PLUS_PRESET_ID)
+    {
+        uint8 const rank = AutoBalancePresetRegistry::ClampMythicPlusRank(activePreset.id, mapInfo->mythicPlusRank);
+        rankSuffix = AutoBalanceFormatting::StringFormat(" (Rank +{})", static_cast<uint32>(rank));
+    }
+    handler->SendSysMessage(AutoBalanceFormatting::StringFormat("Difficulty Preset: |cff{}{}|r (ID: {}, Key: {}){} - Boss Killed: {}",
         activePreset.colorHex, activePreset.name, static_cast<uint32>(activePreset.id), activePreset.key,
-        mapInfo->anyBossKilled ? "YES" : "NO").c_str());
+        rankSuffix, mapInfo->anyBossKilled ? "YES" : "NO").c_str());
 
     handler->SendSysMessage(AutoBalanceFormatting::StringFormat("Effective Rates -> Drop: {:.2f}x - Extra Boss Rolls: {} - XP: {:.2f}x - Gold: {:.2f}x - Rep: {:.2f}x",
         AutoBalanceScaling::GetEffectiveDropRate(*mapInfo),
@@ -541,6 +549,59 @@ bool AutoBalanceCommandScript::HandlePreset(ChatHandler* handler, std::string co
     bool const ok = sAutoBalanceMgr.RequestSetInstancePreset(player, preset.id, hasBoosts, g, x, d, msg);
     handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
     sAutoBalanceMgr.SendAckToPlayer(player, ok, "SET", msg);
+    sAutoBalanceMgr.SendStateToPlayer(player);
+    return true;
+}
+
+bool AutoBalanceCommandScript::HandleRank(ChatHandler* handler, std::string const& args)
+{
+    if (!handler)
+        return true;
+
+    Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+    if (!player)
+    {
+        handler->SendSysMessage("This command must be used in-game.");
+        return true;
+    }
+
+    std::string rest = args;
+    std::string const rankTok = NextWord(rest);
+    std::string const guardTok = NextWord(rest);
+    std::string const extraTok = NextWord(rest);
+
+    long rankVal = 0;
+    if (rankTok.empty() || !extraTok.empty() ||
+        !ParseStrictInt(rankTok, rankVal) ||
+        rankVal < static_cast<long>(AB_MYTHIC_PLUS_MIN_RANK) ||
+        rankVal > static_cast<long>(AB_MYTHIC_PLUS_MAX_RANK))
+    {
+        std::string const errMsg = "Usage: .ab rank <1..10> [<mapId>:<instanceId>]";
+        handler->SendSysMessage(errMsg.c_str());
+        sAutoBalanceMgr.SendAckToPlayer(player, false, "RANK", errMsg);
+        sAutoBalanceMgr.SendStateToPlayer(player);
+        return true;
+    }
+
+    bool hasGuard = false;
+    uint32 expMapId = 0, expInstId = 0;
+    if (!guardTok.empty())
+    {
+        if (!ParseInstanceGuardToken(guardTok, expMapId, expInstId))
+        {
+            std::string const errMsg = "Malformed instance guard in .ab rank.";
+            handler->SendSysMessage(errMsg.c_str());
+            sAutoBalanceMgr.SendAckToPlayer(player, false, "RANK", errMsg);
+            sAutoBalanceMgr.SendStateToPlayer(player);
+            return true;
+        }
+        hasGuard = true;
+    }
+
+    std::string msg;
+    bool const ok = sAutoBalanceMgr.RequestSetInstanceRank(player, static_cast<uint8>(rankVal), hasGuard, expMapId, expInstId, msg);
+    handler->SendSysMessage(AutoBalanceFormatting::StringFormat("[AutoBalance] {}", msg).c_str());
+    sAutoBalanceMgr.SendAckToPlayer(player, ok, "RANK", msg);
     sAutoBalanceMgr.SendStateToPlayer(player);
     return true;
 }
@@ -930,12 +991,14 @@ bool AutoBalanceCommandScript::HandleStats(ChatHandler* handler, std::string con
     {
         AutoBalanceInstanceOverrides ovr;
         uint8 presetId = 1;
+        uint8 mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
         {
             std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
             ovr = mapInfo->overrides;
             presetId = mapInfo->activePresetId;
+            mythicPlusRank = AutoBalancePresetRegistry::ClampMythicPlusRank(presetId, mapInfo->mythicPlusRank);
         }
-        AutoBalancePresetDefinition const p = sABPresets.GetPresetOrDefault(presetId);
+        AutoBalancePresetDefinition const p = sABPresets.GetRankedPresetOrDefault(presetId, mythicPlusRank);
         auto Eff = [](float o, float d) { return (o >= 0.0f) ? o : d; };
         handler->SendSysMessage(AutoBalanceFormatting::StringFormat(
             "[AutoBalance] Live Stats (Preset: {}) - Mob HP:{:.2f} Dmg:{:.2f} Mana:{:.2f} Armor:{:.2f} CC:{:.2f} Atk:{:.2f} Scale:{:.2f}",

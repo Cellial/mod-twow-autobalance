@@ -23,6 +23,7 @@ private:
     static bool HandleReload(ChatHandler* handler);
     static bool HandleInfo(ChatHandler* handler);
     static bool HandlePreset(ChatHandler* handler, std::string const& args);
+    static bool HandleRank(ChatHandler* handler, std::string const& args);
     static bool HandlePref(ChatHandler* handler, std::string const& args);
     static bool HandleBoost(ChatHandler* handler, std::string const& args);
     static bool HandleLevelShift(ChatHandler* handler, std::string const& args);

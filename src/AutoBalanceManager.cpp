@@ -324,9 +324,19 @@ void AutoBalanceManager::RefreshMapSettings(Map* map, AutoBalanceMapInfo& mapInf
     }
 
     if (!sABConfig.IsPresetsEnabled())
+    {
         mapInfo.activePresetId = 1;
+        mapInfo.mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
+    }
     else if (!sABPresets.IsValidPresetId(mapInfo.activePresetId))
+    {
         mapInfo.activePresetId = sABConfig.GetPresetsDefaultId();
+        mapInfo.mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
+    }
+    else
+    {
+        mapInfo.mythicPlusRank = AutoBalancePresetRegistry::ClampMythicPlusRank(mapInfo.activePresetId, mapInfo.mythicPlusRank);
+    }
 
     mapInfo.initialized = true;
 }
@@ -625,7 +635,7 @@ void AutoBalanceManager::UpdateMapPlayerCounts(Map* map, AutoBalanceMapInfo& map
     float presetHealth = 1.0f;
     if (sABConfig.IsPresetsEnabled())
     {
-        AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(mapInfo.activePresetId);
+        AutoBalancePresetDefinition const preset = sABPresets.GetRankedPresetOrDefault(mapInfo.activePresetId, mapInfo.mythicPlusRank);
         presetDamage = preset.mobDamage;
         presetHealth = preset.mobHealth;
     }
@@ -826,6 +836,7 @@ void AutoBalanceManager::OnPlayerEnter(Map* map, Player* player)
                 if (sABPresets.IsValidPresetId(pref.presetId) && pref.presetId != mapInfo->activePresetId)
                 {
                     mapInfo->activePresetId = pref.presetId;
+                    mapInfo->mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
                     changed = true;
                 }
                 if (mapInfo->overrides.boostGold != pref.boostGold ||
@@ -1649,7 +1660,7 @@ bool AutoBalanceManager::IsPlayerGameMaster(Player const* player) const
 
 bool AutoBalanceManager::CanPlayerChangePreset(Player const* player, Map* map, AutoBalanceMapInfo const& mapInfo, std::string& outReason) const
 {
-    if (!sABConfig.IsPresetsEnabled())
+    if (!sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled())
     {
         outReason = "Difficulty presets are disabled.";
         return false;
@@ -1755,6 +1766,10 @@ bool AutoBalanceManager::RequestSetInstancePreset(Player* player, uint8 presetId
             return false;
 
         mapInfo->activePresetId = preset.id;
+        if (preset.id != AB_MYTHIC_PLUS_PRESET_ID)
+            mapInfo->mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
+        else
+            mapInfo->mythicPlusRank = AutoBalancePresetRegistry::ClampMythicPlusRank(preset.id, mapInfo->mythicPlusRank);
         mapInfo->presetInitialized = true;
         if (hasBoosts && sABConfig.IsPresetsAllowBoostToggles())
         {
@@ -1775,6 +1790,78 @@ bool AutoBalanceManager::RequestSetInstancePreset(Player* player, uint8 presetId
     }
 
     outMessage = AutoBalanceFormatting::StringFormat("Difficulty preset set to {}.", preset.name);
+    return true;
+}
+
+bool AutoBalanceManager::RequestSetInstanceRank(Player* player, uint8 rank, bool hasInstanceGuard, uint32 expectedMapId, uint32 expectedInstanceId, std::string& outMessage)
+{
+    if (!player)
+    {
+        outMessage = "Invalid player.";
+        return false;
+    }
+
+    if (rank < AB_MYTHIC_PLUS_MIN_RANK || rank > AB_MYTHIC_PLUS_MAX_RANK)
+    {
+        outMessage = AutoBalanceFormatting::StringFormat(
+            "Mythic+ rank must be between {} and {}.",
+            static_cast<uint32>(AB_MYTHIC_PLUS_MIN_RANK),
+            static_cast<uint32>(AB_MYTHIC_PLUS_MAX_RANK));
+        return false;
+    }
+
+    Map* map = player->GetMap();
+    MapInfoPtr mapInfo = GetMapInfo(map);
+    if (!map || !map->IsDungeon() || !mapInfo)
+    {
+        outMessage = "You must be inside an AutoBalance-scaled dungeon or raid.";
+        return false;
+    }
+
+    if (hasInstanceGuard && (map->GetId() != expectedMapId || map->GetInstanceId() != expectedInstanceId))
+    {
+        outMessage = "Instance changed; stale rank request ignored.";
+        return false;
+    }
+
+    AutoBalancePresetDefinition preset;
+    if (!sABPresets.GetPreset(AB_MYTHIC_PLUS_PRESET_ID, preset))
+    {
+        outMessage = "Mythic+ preset is not available.";
+        return false;
+    }
+
+    {
+        std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
+        if (!CanPlayerChangePreset(player, map, *mapInfo, outMessage))
+            return false;
+
+        if (mapInfo->activePresetId != AB_MYTHIC_PLUS_PRESET_ID)
+        {
+            outMessage = "Mythic+ ranks are only available when the Mythic+ preset is active.";
+            return false;
+        }
+
+        if (mapInfo->mythicPlusRank == rank)
+        {
+            outMessage = AutoBalanceFormatting::StringFormat("Mythic+ rank is already +{}.", static_cast<uint32>(rank));
+            return true;
+        }
+
+        mapInfo->mythicPlusRank = rank;
+        mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
+        mapInfo->configPending = true;
+        mapInfo->syncStatePending = true;
+        if (sABConfig.IsPresetsNotifyOnChange())
+        {
+            mapInfo->notifyPending = true;
+            mapInfo->pendingNotifyMessage = AutoBalanceFormatting::StringFormat(
+                "|cffc3dbff [AutoBalance]|r|cffFF8000 {} changed Mythic+ rank to |cff{}+{}|r|cffFF8000.|r",
+                player->GetName(), preset.colorHex, static_cast<uint32>(rank));
+        }
+    }
+
+    outMessage = AutoBalanceFormatting::StringFormat("Mythic+ rank set to +{}.", static_cast<uint32>(rank));
     return true;
 }
 
@@ -1847,7 +1934,7 @@ bool AutoBalanceManager::RequestLevelShiftInstance(Player* player, int8 shift, i
 
     {
         std::lock_guard<std::recursive_mutex> guard(mapInfo->stateLock);
-        if (!CanPlayerChangePreset(player, map, *mapInfo, outMessage))
+        if (!CanPlayerTune(player, map, *mapInfo, outMessage))
             return false;
 
         mapInfo->overrides.levelShift = cleanShift;
@@ -2062,6 +2149,7 @@ bool AutoBalanceManager::RequestResetInstance(Player* player, std::string& outMe
         mapInfo->overrides.boostXp   = sABConfig.IsPresetsBoostDefaultXP();
         mapInfo->overrides.boostDrop = sABConfig.IsPresetsBoostDefaultDrop();
         mapInfo->activePresetId = defPreset.id;
+        mapInfo->mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
         mapInfo->presetInitialized = true;
         mapInfo->mapConfigTime = GetCurrentAutoBalanceConfigTime();
         mapInfo->configPending = true;
@@ -2088,8 +2176,8 @@ void AutoBalanceManager::SendHelloAndPresetsToPlayer(Player* player) const
     char const* methodName = method == AUTOBALANCE_SCALING_HYBRID ? "hybrid" :
         (method == AUTOBALANCE_SCALING_FIXED ? "fixed" : "dynamic");
     std::string const hello = AutoBalanceFormatting::StringFormat(
-        "HELLO|3|{}|{}|{}|{}|{}|0|{}|1|{}|{}|{}",
-        sABConfig.IsPresetsEnabled() ? 1 : 0,
+        "HELLO|3|{}|{}|{}|{}|{}|0|{}|1|{}|{}|{}|{}|{}|{}|{}",
+        (sABConfig.IsGlobalEnabled() && sABConfig.IsPresetsEnabled()) ? 1 : 0,
         sABConfig.IsPresetsAllowChangeInside() ? 1 : 0,
         (sABConfig.IsPresetsAllowCustomOverrides() && (!sABConfig.IsPresetsCustomOverridesGMOnly() || IsPlayerGameMaster(player))) ? 1 : 0,
         static_cast<uint32>(sABConfig.GetPresetsMaxCreatureLevel()),
@@ -2097,14 +2185,18 @@ void AutoBalanceManager::SendHelloAndPresetsToPlayer(Player* player) const
         methodName,
         sABConfig.IsPresetsScaleAttackSpeed() ? 1 : 0,
         sABConfig.IsPresetsScaleVisualSize() ? 1 : 0,
-        sABConfig.IsPresetsScaleRespawn() ? 1 : 0);
+        sABConfig.IsPresetsScaleRespawn() ? 1 : 0,
+        sABConfig.GetPresetsMaxDropRate(),
+        sABConfig.GetPresetsMaxExtraBossRolls(),
+        sABConfig.GetPresetsMaxRewardMultiplier(),
+        static_cast<uint32>(AB_MYTHIC_PLUS_MAX_RANK));
     player->SendAddonMessage("TW_AB", hello);
 
     std::vector<AutoBalancePresetDefinition> const presets = sABPresets.GetAllPresets();
     for (AutoBalancePresetDefinition const& p : presets)
     {
         std::string const line = AutoBalanceFormatting::StringFormat(
-            "PRESET|{}|{}|{}|{}|{:.2f}|{:.2f}|{:.2f}|{:.2f}|{}:{}|{}:{}|{:.2f}|{}|{:.2f}|{:.2f}|{:.2f}",
+            "PRESET|{}|{}|{}|{}|{:.2f}|{:.2f}|{:.2f}|{:.2f}|{}:{}|{}:{}|{:.2f}|{}|{:.2f}|{:.2f}|{:.2f}|{:.2f},{:.2f},{:.2f},{:.2f},{:.2f}|{:.2f},{:.2f},{:.2f},{:.2f},{:.2f}|{:.2f}",
             static_cast<uint32>(p.id),
             AutoBalancePresetRegistry::SanitizeWireText(p.key, 24),
             AutoBalancePresetRegistry::SanitizeWireText(p.name, 32),
@@ -2113,7 +2205,10 @@ void AutoBalanceManager::SendHelloAndPresetsToPlayer(Player* player) const
             static_cast<int>(p.mobLevelMode), static_cast<int>(p.mobLevelValue),
             static_cast<int>(p.bossLevelMode), static_cast<int>(p.bossLevelValue),
             p.dropRateMultiplier, p.extraBossRolls,
-            p.xpMultiplier, p.goldMultiplier, p.repMultiplier);
+            p.xpMultiplier, p.goldMultiplier, p.repMultiplier,
+            p.mobMana, p.mobArmor, p.mobCCDuration, p.mobAttackSpeed, p.mobScale,
+            p.bossMana, p.bossArmor, p.bossCCDuration, p.bossAttackSpeed, p.bossScale,
+            p.respawnMultiplier);
         player->SendAddonMessage("TW_AB", line);
     }
 
@@ -2135,6 +2230,7 @@ void AutoBalanceManager::SendStateToPlayer(Player* player)
         mapName = "World";
 
     uint8 activePresetId = sABConfig.GetPresetsDefaultId();
+    uint8 mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
     bool canChange = false;
     bool combatLock = false;
     bool bossKilled = false;
@@ -2156,6 +2252,7 @@ void AutoBalanceManager::SendStateToPlayer(Player* player)
             {
                 inInst = true;
                 activePresetId = mapInfo->activePresetId;
+                mythicPlusRank = AutoBalancePresetRegistry::ClampMythicPlusRank(activePresetId, mapInfo->mythicPlusRank);
                 canChange = CanPlayerChangePreset(player, map, *mapInfo, dummyReason);
                 combatLock = mapInfo->combatLocked || mapInfo->anyPlayerInCombat;
                 bossKilled = mapInfo->anyBossKilled;
@@ -2168,7 +2265,7 @@ void AutoBalanceManager::SendStateToPlayer(Player* player)
     }
 
     std::string const state = AutoBalanceFormatting::StringFormat(
-        "STATE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}:{}|{}:{}|{}|{}|{}|{}|{}|{}:{}:{}|{}|{}:{}",
+        "STATE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}:{}|{}:{}|{}|{}|{}|{}|{}|{}:{}:{}|{}|{}:{}|{}",
         inInst ? 1 : 0,
         mapId,
         instId,
@@ -2190,7 +2287,8 @@ void AutoBalanceManager::SendStateToPlayer(Player* player)
         FormatOverrideFloat(ovr.repOverride),
         ovr.boostGold ? 1 : 0, ovr.boostXp ? 1 : 0, ovr.boostDrop ? 1 : 0,
         static_cast<int>(ovr.levelShift),
-        static_cast<int>(ovr.dynamicFloorOverride), static_cast<int>(ovr.dynamicCeilingOverride));
+        static_cast<int>(ovr.dynamicFloorOverride), static_cast<int>(ovr.dynamicCeilingOverride),
+        static_cast<uint32>(mythicPlusRank));
 
     player->SendAddonMessage("TW_AB", state);
     SendStatsToPlayer(player);
@@ -2207,6 +2305,7 @@ void AutoBalanceManager::SendStatsToPlayer(Player* player)
     uint32 const mapId = map ? map->GetId() : 0;
     uint32 const instId = map ? map->GetInstanceId() : 0;
     uint8 activePresetId = pref.presetId;
+    uint8 mythicPlusRank = AB_MYTHIC_PLUS_MIN_RANK;
     bool canTune = false;
     AutoBalanceInstanceOverrides ovr;
 
@@ -2220,13 +2319,14 @@ void AutoBalanceManager::SendStatsToPlayer(Player* player)
             {
                 inInst = true;
                 activePresetId = mapInfo->activePresetId;
+                mythicPlusRank = AutoBalancePresetRegistry::ClampMythicPlusRank(activePresetId, mapInfo->mythicPlusRank);
                 canTune = CanPlayerTune(player, map, *mapInfo, dummyReason);
                 ovr = mapInfo->overrides;
             }
         }
     }
 
-    AutoBalancePresetDefinition const preset = sABPresets.GetPresetOrDefault(activePresetId);
+    AutoBalancePresetDefinition const preset = sABPresets.GetRankedPresetOrDefault(activePresetId, mythicPlusRank);
     bool const presetsOn = sABConfig.IsPresetsEnabled();
 
     auto Eff = [presetsOn](float ovrVal, float presetVal) -> float
@@ -2344,7 +2444,7 @@ void AutoBalanceManager::HandleAddonMessage(Player* player, std::string const& p
         return;
     }
 
-    if (!sABConfig.IsPresetsEnabled())
+    if (!sABConfig.IsGlobalEnabled() || !sABConfig.IsPresetsEnabled())
     {
         SendAckToPlayer(player, false, op, "Difficulty presets are disabled.");
         SendStateToPlayer(player);

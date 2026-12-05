@@ -12,7 +12,7 @@ Vanilla 1.12.1 port of **mod-autobalance** for **TortoiseWoW** and **Turtle WoW*
 
 ### Key Highlights
 - **Non-Intrusive & Zero-SQL**: Uses native `UnitScript`, `PlayerScript`, `AllMapScript`, `WorldScript`, `LootScript`, and `AllCommandScript` hooks with zero core patches and no SQL migrations.
-- **4 Built-In Difficulty Presets + Custom Slots**: Stepped **Preset Slider** switching between **Traveler**, **Adventurer** (Normal Vanilla default), **Veteran** (+35% extra drop chance), and **Heroic** (+75% extra drop chance), plus optional admin custom slots `4..9` via `AutoBalance.Preset.<4..9>.*`.
+- **Six built-in difficulty presets**: Traveler, Adventurer (the default), Veteran, Heroic, Mythic and Mythic+. The addon uses the server preset catalog, including optional custom slots `4..9`.
 - **Direct Vanilla-Aligned Rewards**: Presets apply their XP, Gold, Reputation, and fractional Extra Drop Chance multipliers directly without extra checkbox toggles (`Adventurer` = `1.00x` Normal Vanilla).
 - **Live `-3` to `+3` Level Shift & Dynamic Floor/Ceiling**: Real-time creature level shift slider (`-3..+3`) and `Floor` (`0..5`) / `Ceiling` (`0..3`) overrides compatible with `mod-twow-item-level-scaling` (`ItemScaling.Dynamic.Floor.*` / `Ceiling.*` and `-3..+3` variance).
 - **Dynamic Zero-Relog Switching**: Change presets, rates, or level controls mid-run without restarting the server or relogging; in-combat creatures defer stat mutations cleanly until combat exits.
@@ -23,20 +23,28 @@ Vanilla 1.12.1 port of **mod-autobalance** for **TortoiseWoW** and **Turtle WoW*
 
 ## 2. Difficulty Presets & Level Controls
 
-### Built-In Presets (`0..3`)
+### Built-in presets
 
-| ID | Key | Label | Color | Mob HP / Dmg | Boss HP / Dmg | Level Rule | Rewards & Drop Chance |
-|---|---|---|---|---|---|---|---|
-| `0` | `traveler` | **Traveler** | `#66ccff` | `0.70x` / `0.70x` | `0.75x` / `0.75x` | Offset `-2` / `-1` | `1.00x` Gold / EXP / Rep / Drop (`0` extra rolls) |
-| `1` | `adventurer` | **Adventurer** *(default)* | `#4cff00` | `1.00x` / `1.00x` | `1.00x` / `1.00x` | Inherit | `1.00x` Normal Vanilla difficulty & rewards (`0` extra rolls) |
-| `2` | `veteran` | **Veteran** | `#3399ff` | `1.50x` / `1.35x` | `1.75x` / `1.50x` | Offset `+1` / `+2` | `1.25x` XP / Gold / Rep, `+35%` chance for 1 extra drop (`1.35x`, `0` guaranteed extra rolls) |
-| `3` | `heroic` | **Heroic** | `#a335ee` | `2.25x` / `1.75x` | `2.75x` / `2.00x` | Offset `+2` / `+3` | `1.50x` XP / Gold / Rep, `+75%` chance for 1 extra drop (`1.75x`, `0` guaranteed extra rolls) |
+| ID | Preset | Mob health / damage | Boss health / damage | Mob / boss level offset |
+|---|---|---|---|---|
+| 0 | Traveler | 0.70? / 0.70? | 0.75? / 0.75? | ?2 / ?1 |
+| 1 | Adventurer | 1.00? / 1.00? | 1.00? / 1.00? | Inherit |
+| 2 | Veteran | 1.35? / 1.20? | 1.50? / 1.30? | +1 / +2 |
+| 3 | Heroic | 1.85? / 1.45? | 2.15? / 1.65? | +2 / +3 |
+| 10 | Mythic | 2.50? / 1.75? | 3.00? / 2.00? | +3 / +4 |
+| 11 | Mythic+ | 3.50? / 2.45? | 4.20? / 2.80? | +4 / +5 |
 
-Server administrators can also configure custom preset slots `4..9` in `mod-twow-autobalance.conf` using `AutoBalance.Preset.<4..9>.*`.
+These are preset multipliers. Instance population, configured stat modifiers, creature level and live overrides all contribute to the final stats. Custom slots retain IDs `4..9`. Mythic+ is a fixed AutoBalance preset with roughly five steps of 7% health and damage growth over Mythic. The tier order follows Blizzard's Dragonflight Season 4 progression, and the 7% step comes from The War Within Season 2. The multipliers are tuned for this module's Vanilla encounters. [Blizzard's dungeon progression](https://worldofwarcraft.blizzard.com/en-us/news/24072151/dragonflight-season-4-dungeon-changes-ahead) ? [Blizzard's Mythic+ scaling notes](https://worldofwarcraft.blizzard.com/en-us/news/24179386)
 
-### Extra Drop Chance vs Guaranteed Extra Rolls
-- Fractional `DropRate` values above `1.0` (`1.35` on **Veteran** = `+35%`, `1.75` on **Heroic** = `+75%`) roll a single probabilistic chance per kill to add **1 extra item** (preferring `MinBonusQuality` on bosses), rather than duplicating the full loot table.
-- `ExtraBossRolls` defaults to `0` across all four built-in presets (`0..3`) and can still be customized per slot or in **Live Tuning**.
+### Comparing presets and selecting a Mythic+ rank
+
+The comparison panel shows the active and selected preset multipliers for normal mobs and bosses. Live overrides take precedence over the displayed preset values for their fields. Creature levels, instance population, and server stat modifiers also contribute to the final encounter stats.
+
+Mythic+ rank 1 uses the Mythic+ values in the table. Ranks 2 through 10 add 7% to preset health and damage per step, compounded. Rank 10 uses about 1.84 times rank 1 health and damage. Rank selection is scoped to the current instance and follows the existing difficulty-change permissions and combat rules.
+
+### Extra drop chance and guaranteed rolls
+
+Fractional drop rates add a chance for one additional item. Extra boss rolls are a separate preset setting. Both can be configured per preset or adjusted in Live Tuning.
 
 ### Live `-3` to `+3` Level Shift & Dynamic Floor / Ceiling
 - **Level Shift (`-3..+3`)** keeps the configured windows at `0`. Each positive or negative step translates both the skip window and the scaling window by one level. Creatures in a dungeon whose average native level remains in the skip window keep their original levels.
@@ -51,7 +59,7 @@ Server administrators can also configure custom preset slots `4..9` in `mod-twow
 
 All commands work via `.ab` or `.autobalance`:
 
-- `.ab preset <id|name>` — Switch active difficulty preset (`traveler`, `adventurer`, `veteran`, `heroic`, or `0..9`).
+- `.ab preset <id|name>` — Switch active difficulty preset (for example, `heroic`, `mythic`, or `mythicplus`).
 - `.ab pref ...` — View or update personal preferred preset (`Applied on fresh entry` or with Auto-apply preferred).
 - `.ab levelshift <-3..+3> [floor] [ceiling]` — Set live `-3..+3` creature level shift and optional dynamic `Floor` (`0..5`) / `Ceiling` (`0..3`) overrides.
 - `.ab level <inherit|offset|fixed|player> [value]` — Set explicit mob/boss level mode override.
@@ -95,7 +103,7 @@ The companion addon is included under [`addon/Turtle_AutoBalance`](addon/Turtle_
 
 The addon sends requests through the server's `.ab` commands. For regular players, the realm must have `PlayerCommands = 1`. The UI receives replies on `TW_AB` without requiring a party or guild.
 - Open the panel via `/abui`, `/autobalance`, `/ab`, or the **Turtle_AutoBalance** minimap button.
-- Use the stepped **Preset Slider**, `<` / `>` buttons, or clickable tier labels (`Traveler` -> `Adventurer` -> `Veteran` -> `Heroic`, plus any configured `4..9` custom slots) to switch difficulty without relogging (mouse wheel is intentionally unbound from preset switching).
+- Use the stepped **Preset Slider**, `<` / `>` buttons, or clickable tier labels (the six built-in tiers plus any configured custom slots) to switch difficulty without relogging (mouse wheel is intentionally unbound from preset switching).
 - Hover any tier label, status card, toggle (`Auto-open on entry`, `Auto-apply preferred`, `Show compact HUD`), button, or **Live Tuning** input box to see a full tooltip explanation.
 - Adjust the **`-3` to `+3` Creature Level Shift** slider and optional **Dynamic Floor / Ceiling** overrides, or click **Reset to Preset** to restore server defaults.
 

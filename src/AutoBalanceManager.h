@@ -60,6 +60,7 @@ public:
 
     bool RequestSetInstancePreset(Player* player, uint8 presetId, std::string& outMessage);
     bool RequestSetInstancePreset(Player* player, uint8 presetId, bool hasBoosts, bool boostGold, bool boostXp, bool boostDrop, std::string& outMessage);
+    bool RequestSetInstanceRank(Player* player, uint8 rank, bool hasInstanceGuard, uint32 expectedMapId, uint32 expectedInstanceId, std::string& outMessage);
     bool RequestBoostInstance(Player* player, bool boostGold, bool boostXp, bool boostDrop, std::string& outMessage);
     bool RequestLevelShiftInstance(Player* player, int8 shift, int8 floorOvr, int8 ceilOvr, bool updateFloorCeil, std::string& outMessage);
     bool RequestTuneInstance(Player* player, AutoBalanceInstanceOverrides const& newOverrides, std::string& outMessage);

@@ -44,6 +44,10 @@ enum AutoBalanceLevelMode : uint8
     AB_LEVEL_MODE_PLAYER  = 3
 };
 
+constexpr uint8 AB_MYTHIC_PLUS_PRESET_ID = 11;
+constexpr uint8 AB_MYTHIC_PLUS_MIN_RANK  = 1;
+constexpr uint8 AB_MYTHIC_PLUS_MAX_RANK  = 10;
+
 struct AutoBalanceInstanceOverrides
 {
     int8  mobLevelMode           = -1;    // -1 (or 255 on wire) = inherit preset
@@ -323,6 +327,7 @@ struct AutoBalanceMapInfo
     bool       creatureRescalePending         = false;
 
     uint8      activePresetId                 = 1;
+    uint8      mythicPlusRank                 = AB_MYTHIC_PLUS_MIN_RANK;
     bool       presetInitialized              = false;
     bool       anyBossKilled                  = false;
     bool       anyPlayerInCombat              = false;

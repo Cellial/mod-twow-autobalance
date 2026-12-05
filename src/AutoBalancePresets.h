@@ -61,8 +61,13 @@ public:
     std::vector<AutoBalancePresetDefinition> GetAllPresets() const;
     bool GetPreset(uint8 id, AutoBalancePresetDefinition& out) const;
     AutoBalancePresetDefinition GetPresetOrDefault(uint8 id) const;
+    AutoBalancePresetDefinition GetRankedPresetOrDefault(uint8 id, uint8 rank) const;
     bool FindPresetByIdOrKey(std::string const& token, AutoBalancePresetDefinition& out) const;
     bool IsValidPresetId(uint8 id) const;
+
+    static uint8 ClampMythicPlusRank(uint8 presetId, int rank);
+    static float GetMythicPlusRankMultiplier(uint8 presetId, uint8 rank);
+    static AutoBalancePresetDefinition ApplyMythicPlusRank(AutoBalancePresetDefinition preset, uint8 rank);
 
     static std::string SanitizeWireText(std::string const& input, size_t maxLen = 48);
     static char const* LevelModeToString(int8 mode);

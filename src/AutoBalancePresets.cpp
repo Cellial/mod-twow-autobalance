@@ -10,6 +10,7 @@
 #include "StringFormat.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 
 namespace
@@ -127,28 +128,28 @@ AutoBalancePresetDefinition AutoBalancePresetRegistry::MakeDefaultPreset(uint8 i
             p.key = "veteran";
             p.name = "Veteran";
             p.colorHex = "3399ff";
-            p.mobHealth = 1.50f;
-            p.mobDamage = 1.35f;
-            p.mobMana = 1.25f;
-            p.mobArmor = 1.15f;
-            p.mobCCDuration = 1.10f;
-            p.mobAttackSpeed = 0.95f;
-            p.mobScale = 1.05f;
+            p.mobHealth = 1.35f;
+            p.mobDamage = 1.20f;
+            p.mobMana = 1.15f;
+            p.mobArmor = 1.10f;
+            p.mobCCDuration = 1.05f;
+            p.mobAttackSpeed = 0.97f;
+            p.mobScale = 1.03f;
             p.mobLevelMode = AB_LEVEL_MODE_OFFSET;
             p.mobLevelValue = 1;
-            p.bossHealth = 1.75f;
-            p.bossDamage = 1.50f;
-            p.bossMana = 1.35f;
-            p.bossArmor = 1.20f;
-            p.bossCCDuration = 1.15f;
-            p.bossAttackSpeed = 0.92f;
-            p.bossScale = 1.08f;
+            p.bossHealth = 1.50f;
+            p.bossDamage = 1.30f;
+            p.bossMana = 1.20f;
+            p.bossArmor = 1.12f;
+            p.bossCCDuration = 1.08f;
+            p.bossAttackSpeed = 0.95f;
+            p.bossScale = 1.05f;
             p.bossLevelMode = AB_LEVEL_MODE_OFFSET;
             p.bossLevelValue = 2;
-            p.xpMultiplier = 1.25f;
-            p.goldMultiplier = 1.25f;
-            p.repMultiplier = 1.25f;
-            p.dropRateMultiplier = 1.35f;
+            p.xpMultiplier = 1.20f;
+            p.goldMultiplier = 1.20f;
+            p.repMultiplier = 1.20f;
+            p.dropRateMultiplier = 1.25f;
             p.extraBossRolls = 0;
             p.minBonusQuality = 2;
             p.bonusTokenId = 0;
@@ -160,32 +161,101 @@ AutoBalancePresetDefinition AutoBalancePresetRegistry::MakeDefaultPreset(uint8 i
             p.key = "heroic";
             p.name = "Heroic";
             p.colorHex = "a335ee";
-            p.mobHealth = 2.25f;
-            p.mobDamage = 1.75f;
-            p.mobMana = 1.50f;
-            p.mobArmor = 1.30f;
-            p.mobCCDuration = 1.20f;
-            p.mobAttackSpeed = 0.90f;
-            p.mobScale = 1.08f;
+            p.mobHealth = 1.85f;
+            p.mobDamage = 1.45f;
+            p.mobMana = 1.30f;
+            p.mobArmor = 1.18f;
+            p.mobCCDuration = 1.10f;
+            p.mobAttackSpeed = 0.94f;
+            p.mobScale = 1.06f;
             p.mobLevelMode = AB_LEVEL_MODE_OFFSET;
             p.mobLevelValue = 2;
-            p.bossHealth = 2.75f;
-            p.bossDamage = 2.00f;
-            p.bossMana = 1.75f;
-            p.bossArmor = 1.35f;
-            p.bossCCDuration = 1.25f;
-            p.bossAttackSpeed = 0.85f;
-            p.bossScale = 1.15f;
+            p.bossHealth = 2.15f;
+            p.bossDamage = 1.65f;
+            p.bossMana = 1.40f;
+            p.bossArmor = 1.22f;
+            p.bossCCDuration = 1.12f;
+            p.bossAttackSpeed = 0.91f;
+            p.bossScale = 1.10f;
             p.bossLevelMode = AB_LEVEL_MODE_OFFSET;
             p.bossLevelValue = 3;
-            p.xpMultiplier = 1.50f;
-            p.goldMultiplier = 1.50f;
-            p.repMultiplier = 1.50f;
-            p.dropRateMultiplier = 1.75f;
-            p.extraBossRolls = 0;
+            p.xpMultiplier = 1.45f;
+            p.goldMultiplier = 1.45f;
+            p.repMultiplier = 1.45f;
+            p.dropRateMultiplier = 1.55f;
+            p.extraBossRolls = 1;
             p.minBonusQuality = 3;
             p.bonusTokenId = 0;
             p.bonusTokenCount = 2;
+            p.respawnMultiplier = 1.00f;
+            break;
+
+        case 10:
+            // Local Turtle WoW adaptation of Dragonflight S4 tiering (Heroic < Mythic < Mythic+).
+            p.key = "mythic";
+            p.name = "Mythic";
+            p.colorHex = "ff8000";
+            p.mobHealth = 2.50f;
+            p.mobDamage = 1.75f;
+            p.mobMana = 1.45f;
+            p.mobArmor = 1.25f;
+            p.mobCCDuration = 1.15f;
+            p.mobAttackSpeed = 0.91f;
+            p.mobScale = 1.09f;
+            p.mobLevelMode = AB_LEVEL_MODE_OFFSET;
+            p.mobLevelValue = 3;
+            p.bossHealth = 3.00f;
+            p.bossDamage = 2.00f;
+            p.bossMana = 1.60f;
+            p.bossArmor = 1.30f;
+            p.bossCCDuration = 1.18f;
+            p.bossAttackSpeed = 0.88f;
+            p.bossScale = 1.15f;
+            p.bossLevelMode = AB_LEVEL_MODE_OFFSET;
+            p.bossLevelValue = 4;
+            p.xpMultiplier = 1.75f;
+            p.goldMultiplier = 1.85f;
+            p.repMultiplier = 1.75f;
+            p.dropRateMultiplier = 1.90f;
+            p.extraBossRolls = 2;
+            p.minBonusQuality = 3;
+            p.bonusTokenId = 0;
+            p.bonusTokenCount = 3;
+            p.respawnMultiplier = 1.00f;
+            break;
+
+        case 11:
+            // Local adaptation of TWW Season 2 (+7% health/damage per keystone level):
+            // 5-keystone-equivalent step above Mythic (1.07^5 ~= 1.4026x) with conservative secondary scaling.
+            p.key = "mythicplus";
+            p.name = "Mythic+";
+            p.colorHex = "e6cc80";
+            p.mobHealth = 3.50f;
+            p.mobDamage = 2.45f;
+            p.mobMana = 1.60f;
+            p.mobArmor = 1.32f;
+            p.mobCCDuration = 1.20f;
+            p.mobAttackSpeed = 0.88f;
+            p.mobScale = 1.12f;
+            p.mobLevelMode = AB_LEVEL_MODE_OFFSET;
+            p.mobLevelValue = 4;
+            p.bossHealth = 4.20f;
+            p.bossDamage = 2.80f;
+            p.bossMana = 1.75f;
+            p.bossArmor = 1.38f;
+            p.bossCCDuration = 1.22f;
+            p.bossAttackSpeed = 0.85f;
+            p.bossScale = 1.20f;
+            p.bossLevelMode = AB_LEVEL_MODE_OFFSET;
+            p.bossLevelValue = 5;
+            p.xpMultiplier = 2.15f;
+            p.goldMultiplier = 2.35f;
+            p.repMultiplier = 2.10f;
+            p.dropRateMultiplier = 2.25f;
+            p.extraBossRolls = 3;
+            p.minBonusQuality = 3;
+            p.bonusTokenId = 0;
+            p.bonusTokenCount = 4;
             p.respawnMultiplier = 1.00f;
             break;
 
@@ -208,7 +278,9 @@ AutoBalancePresetDefinition AutoBalancePresetRegistry::LoadPresetSlot(uint8 id, 
     if (p.name.empty())
         p.name = defaults.name;
 
-    std::string const defaultKey = NormalizeKey(p.name, defaults.key);
+    std::string const defaultKey = (p.name == defaults.name && !defaults.key.empty())
+        ? defaults.key
+        : NormalizeKey(p.name, defaults.key);
     p.key = SanitizeWireText(ToLowerAscii(sConfig.GetStringDefault((prefix + "Key").c_str(), defaultKey.c_str())), 24);
     if (p.key.empty())
         p.key = defaultKey;
@@ -253,7 +325,8 @@ void AutoBalancePresetRegistry::LoadFromConfig()
     std::vector<AutoBalancePresetDefinition> loaded;
     std::unordered_map<uint8, size_t> indexMap;
 
-    for (uint8 id = 0; id <= 3; ++id)
+    static constexpr uint8 kBuiltinPresetIds[] = { 0, 1, 2, 3, 10, 11 };
+    for (uint8 const id : kBuiltinPresetIds)
     {
         AutoBalancePresetDefinition const defaults = MakeDefaultPreset(id);
         AutoBalancePresetDefinition preset = LoadPresetSlot(id, defaults);
@@ -311,6 +384,45 @@ AutoBalancePresetDefinition AutoBalancePresetRegistry::GetPresetOrDefault(uint8 
     return MakeDefaultPreset(1);
 }
 
+uint8 AutoBalancePresetRegistry::ClampMythicPlusRank(uint8 presetId, int rank)
+{
+    if (presetId != AB_MYTHIC_PLUS_PRESET_ID)
+        return AB_MYTHIC_PLUS_MIN_RANK;
+
+    if (rank < static_cast<int>(AB_MYTHIC_PLUS_MIN_RANK))
+        return AB_MYTHIC_PLUS_MIN_RANK;
+    if (rank > static_cast<int>(AB_MYTHIC_PLUS_MAX_RANK))
+        return AB_MYTHIC_PLUS_MAX_RANK;
+    return static_cast<uint8>(rank);
+}
+
+float AutoBalancePresetRegistry::GetMythicPlusRankMultiplier(uint8 presetId, uint8 rank)
+{
+    uint8 const clamped = ClampMythicPlusRank(presetId, rank);
+    if (presetId != AB_MYTHIC_PLUS_PRESET_ID || clamped <= AB_MYTHIC_PLUS_MIN_RANK)
+        return 1.0f;
+
+    return static_cast<float>(std::pow(1.07, static_cast<double>(clamped - 1)));
+}
+
+AutoBalancePresetDefinition AutoBalancePresetRegistry::ApplyMythicPlusRank(AutoBalancePresetDefinition preset, uint8 rank)
+{
+    float const mult = GetMythicPlusRankMultiplier(preset.id, rank);
+    if (mult != 1.0f)
+    {
+        preset.mobHealth  *= mult;
+        preset.mobDamage  *= mult;
+        preset.bossHealth *= mult;
+        preset.bossDamage *= mult;
+    }
+    return preset;
+}
+
+AutoBalancePresetDefinition AutoBalancePresetRegistry::GetRankedPresetOrDefault(uint8 id, uint8 rank) const
+{
+    return ApplyMythicPlusRank(GetPresetOrDefault(id), rank);
+}
+
 bool AutoBalancePresetRegistry::FindPresetByIdOrKey(std::string const& token, AutoBalancePresetDefinition& out) const
 {
     std::string trimmed = SanitizeWireText(token, 32);
@@ -355,6 +467,8 @@ bool AutoBalancePresetRegistry::FindPresetByIdOrKey(std::string const& token, Au
         aliasId = 1;
     else if (lower == "hard")
         aliasId = 2;
+    else if (lower == "m+" || lower == "mythic-plus" || lower == "mythic_plus")
+        aliasId = 11;
 
     if (aliasId != 255 && GetPreset(aliasId, out))
         return true;

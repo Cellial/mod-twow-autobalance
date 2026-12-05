@@ -8,7 +8,11 @@
 -- ============================================================================
 
 local ADDON_PREFIX = "TW_AB"
-local MAX_PRESETS = 10
+local MAX_TIER_BUTTONS = 10
+local MAX_CATALOG_PRESETS = 64
+local MYTHIC_PRESET_ID = 11
+local MYTHIC_RANK_STEP = 1.07
+local MAX_MYTHIC_RANK = 10
 
 local _table_insert = table.insert
 local _table_remove = table.remove
@@ -61,15 +65,15 @@ local FALLBACK_PRESETS = {
     },
     {
         id = 2, key = "veteran", name = "Veteran", colorHex6 = "3399FF",
-        mobHp = 1.50, mobDmg = 1.35, bossHp = 1.75, bossDmg = 1.50,
+        mobHp = 1.35, mobDmg = 1.20, bossHp = 1.50, bossDmg = 1.30,
         mobLvlMode = 1, mobLvlVal = 1, bossLvlMode = 1, bossLvlVal = 2,
-        dropRate = 1.35, extraRolls = 0, xp = 1.25, gold = 1.25, rep = 1.25
+        dropRate = 1.25, extraRolls = 0, xp = 1.20, gold = 1.20, rep = 1.20
     },
     {
         id = 3, key = "heroic", name = "Heroic", colorHex6 = "A335EE",
-        mobHp = 2.25, mobDmg = 1.75, bossHp = 2.75, bossDmg = 2.00,
+        mobHp = 1.85, mobDmg = 1.45, bossHp = 2.15, bossDmg = 1.65,
         mobLvlMode = 1, mobLvlVal = 2, bossLvlMode = 1, bossLvlVal = 3,
-        dropRate = 1.75, extraRolls = 0, xp = 1.50, gold = 1.50, rep = 1.50
+        dropRate = 1.55, extraRolls = 1, xp = 1.45, gold = 1.45, rep = 1.45
     }
 }
 
@@ -79,7 +83,6 @@ local PRESET_KEY_ALIASES = {
     story = 0,
     normal = 1,
     hard = 2,
-    mythic = 3,
     expert = 3
 }
 
@@ -98,6 +101,13 @@ local AB = {
     scaleAtkSpd = true,
     scaleVisualSize = true,
     scaleRespawn = true,
+
+    mythicSupported = false,
+    mythicMaxRank = 0,
+    mythicRank = 1,
+    selectedRank = 1,
+    lastSyncedRank = nil,
+    presetsHaveExtendedStats = false,
 
     presets = {},
     incomingPresets = nil,
@@ -365,6 +375,31 @@ local function FormatLevelRule(modeIdx, val)
     return "Inherit"
 end
 
+local function GetMythicRankScale(rank)
+    local r = ParseInt(rank, 1)
+    if r <= 1 then
+        return 1.0
+    end
+    local scale = 1.0
+    for i = 2, r do
+        scale = scale * MYTHIC_RANK_STEP
+    end
+    return scale
+end
+
+local function ParseStatVector5(token)
+    if type(token) ~= "string" or token == "" then
+        return 1.0, 1.0, 1.0, 1.0, 1.0, false
+    end
+    local parts = SplitString(token, ",")
+    return ParseFloat(parts[1], 1.0),
+           ParseFloat(parts[2], 1.0),
+           ParseFloat(parts[3], 1.0),
+           ParseFloat(parts[4], 1.0),
+           ParseFloat(parts[5], 1.0),
+           true
+end
+
 local function CloneFallbackPresets()
     local list = {}
     local n = table.getn(FALLBACK_PRESETS)
@@ -373,6 +408,9 @@ local function CloneFallbackPresets()
         SafeInsert(list, {
             id = p.id, key = p.key, name = p.name, colorHex6 = p.colorHex6,
             mobHp = p.mobHp, mobDmg = p.mobDmg, bossHp = p.bossHp, bossDmg = p.bossDmg,
+            mobMana = 1.0, mobArmor = 1.0, mobCC = 1.0, mobAtk = 1.0, mobScale = 1.0,
+            bossMana = 1.0, bossArmor = 1.0, bossCC = 1.0, bossAtk = 1.0, bossScale = 1.0,
+            respawn = 1.0, hasExtended = false,
             mobLvlMode = p.mobLvlMode, mobLvlVal = p.mobLvlVal,
             bossLvlMode = p.bossLvlMode, bossLvlVal = p.bossLvlVal,
             dropRate = p.dropRate, extraRolls = p.extraRolls,
@@ -396,6 +434,15 @@ local function FindPresetById(presetId)
     return nil, nil
 end
 
+local function NormalizePresetToken(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    local lower = string.lower(TrimString(s))
+    lower = string.gsub(lower, "[%s_%-]", "")
+    return lower
+end
+
 local function FindPresetByKeyOrName(query)
     if type(query) ~= "string" or query == "" then
         return nil, nil
@@ -406,10 +453,17 @@ local function FindPresetByKeyOrName(query)
         return FindPresetById(qNum)
     end
     local lowerQ = string.lower(trimmed)
+    local normQ = NormalizePresetToken(trimmed)
     local n = table.getn(AB.presets)
     for i = 1, n do
         local p = AB.presets[i]
         if string.lower(p.key or "") == lowerQ or string.lower(p.name or "") == lowerQ then
+            return p, i
+        end
+    end
+    for i = 1, n do
+        local p = AB.presets[i]
+        if NormalizePresetToken(p.key or "") == normQ or NormalizePresetToken(p.name or "") == normQ then
             return p, i
         end
     end
@@ -420,18 +474,32 @@ local function FindPresetByKeyOrName(query)
     return nil, nil
 end
 
+local function FormatAvailablePresetsHint()
+    local parts = {}
+    local n = table.getn(AB.presets)
+    local limit = math.min(n, 8)
+    for i = 1, limit do
+        local p = AB.presets[i]
+        SafeInsert(parts, tostring(p.key or p.name) .. " (" .. tostring(p.id) .. ")")
+    end
+    if n > limit then
+        SafeInsert(parts, "... (" .. tostring(n) .. " total)")
+    end
+    return table.concat(parts, ", ")
+end
+
 local function EnsureSavedVars()
     if not TurtleAutoBalanceDB then
         TurtleAutoBalanceDB = {}
     end
     if TurtleAutoBalanceDB.autoPopup == nil then
-        TurtleAutoBalanceDB.autoPopup = true
+        TurtleAutoBalanceDB.autoPopup = false
     end
     if TurtleAutoBalanceDB.autoApplyPref == nil then
-        TurtleAutoBalanceDB.autoApplyPref = false
+        TurtleAutoBalanceDB.autoApplyPref = true
     end
     if TurtleAutoBalanceDB.showHud == nil then
-        TurtleAutoBalanceDB.showHud = true
+        TurtleAutoBalanceDB.showHud = false
     end
     if TurtleAutoBalanceDB.showMinimap == nil then
         TurtleAutoBalanceDB.showMinimap = true
@@ -441,6 +509,9 @@ local function EnsureSavedVars()
     end
     if TurtleAutoBalanceDB.tuningOpen == nil then
         TurtleAutoBalanceDB.tuningOpen = false
+    end
+    if TurtleAutoBalanceDB.compareOpen == nil then
+        TurtleAutoBalanceDB.compareOpen = false
     end
     -- Clean up obsolete per-preset boost table from older builds
     TurtleAutoBalanceDB.presetBoosts = nil
@@ -516,7 +587,7 @@ local function WaitForReply(action)
         replyTimer:SetScript("OnUpdate", nil)
         AB.pendingReply = nil
         AB.ackOk = false
-        AB.ackMessage = "No AutoBalance reply. Use Sync to check the connection."
+        AB.ackMessage = "No AutoBalance reply. Use /ab sync to check the connection."
         UpdateMainUI()
     end)
 end
@@ -539,7 +610,9 @@ local function SendSilentAB(subCmd, action)
     while table.getn(AB.uiAbRecentCmds) > 8 do
         _table_remove(AB.uiAbRecentCmds, 1)
     end
-    WaitForReply(action)
+    if action ~= nil and action ~= "" then
+        WaitForReply(action)
+    end
     SendChatMessage(fullCmd, "SAY")
 end
 
@@ -626,6 +699,17 @@ local function SendResetStats(mapId, instId)
     SendSilentAB("stats reset " .. tostring(mapId or 0) .. ":" .. tostring(instId or 0), "STATS")
 end
 
+local function SendSetRank(rank)
+    local r = ParseInt(rank, 1)
+    if r < 1 then r = 1 end
+    local maxR = (AB.mythicMaxRank and AB.mythicMaxRank >= 1) and AB.mythicMaxRank or MAX_MYTHIC_RANK
+    if r > maxR then r = maxR end
+    if not (AB.inInst and AB.activePresetId == MYTHIC_PRESET_ID) then
+        return
+    end
+    SendSilentAB("rank " .. tostring(r) .. " " .. tostring(AB.mapId or 0) .. ":" .. tostring(AB.instId or 0), "RANK")
+end
+
 -- -----------------------------------------------------------------------------
 -- 4. Incoming TW_AB Wire Protocol Handler
 -- -----------------------------------------------------------------------------
@@ -635,8 +719,9 @@ local function HandleInstanceEntryAutomation()
         AB.lastEnteredInstKey = instKey
 
         if TurtleAutoBalanceDB and TurtleAutoBalanceDB.autoApplyPref then
-            if AB.canChange and AB.prefPresetId ~= nil and AB.prefPresetId >= 0 and AB.prefPresetId ~= AB.activePresetId then
-                SendSetPreset(AB.prefPresetId)
+            local prefId = (AB.prefPresetId ~= nil and AB.prefPresetId >= 0) and AB.prefPresetId or AB.defaultPresetId
+            if AB.canChange and prefId ~= nil and prefId >= 0 and prefId ~= AB.activePresetId then
+                SendSetPreset(prefId)
             end
         end
 
@@ -660,6 +745,16 @@ local function SyncSelectionToActiveIfChanged(newActiveId)
         if idx then
             AB.selectedPresetIdx = idx
         end
+    end
+end
+
+local function SyncRankToActiveIfChanged(newRank)
+    if newRank == nil then
+        return
+    end
+    if AB.lastSyncedRank ~= newRank then
+        AB.lastSyncedRank = newRank
+        AB.selectedRank = newRank
     end
 end
 
@@ -687,6 +782,19 @@ local function HandleAddonMessage(payload)
         if n >= 11 then AB.scaleAtkSpd = (ParseInt(f[11], 1) == 1) end
         if n >= 12 then AB.scaleVisualSize = (ParseInt(f[12], 1) == 1) end
         if n >= 13 then AB.scaleRespawn = (ParseInt(f[13], 1) == 1) end
+        AB.maxDropRate = tonumber(f[14]) or 5
+        AB.maxExtraRolls = ParseInt(f[15], 5)
+        AB.maxRewardMultiplier = tonumber(f[16]) or 10
+        AB.mythicMaxRank = 0
+        AB.mythicSupported = false
+        if n >= 17 and f[17] ~= nil and f[17] ~= "" then
+            local mr = ParseInt(f[17], 0)
+            if mr >= 1 then
+                AB.mythicMaxRank = math.min(MAX_MYTHIC_RANK, mr)
+                AB.mythicSupported = true
+            end
+        end
+        AB.presetsHaveExtendedStats = false
         AB.serverSynced = true
         AB.incomingPresets = {}
         if AB.ackMessage == "Waiting for server sync..." then
@@ -703,6 +811,13 @@ local function HandleAddonMessage(payload)
         local mobMode, mobVal = ParseLevelRule(f[10], 0)
         local bossMode, bossVal = ParseLevelRule(f[11], 0)
         local parsedId = ParseInt(f[2], table.getn(AB.incomingPresets))
+        local mMana, mArmor, mCC, mAtk, mScale, hasMobVec = ParseStatVector5(n >= 17 and f[17] or nil)
+        local bMana, bArmor, bCC, bAtk, bScale, hasBossVec = ParseStatVector5(n >= 18 and f[18] or nil)
+        local respawnVal = (n >= 19 and f[19] ~= nil and f[19] ~= "") and ParseFloat(f[19], 1.0) or 1.0
+        local hasExt = (hasMobVec or hasBossVec or (n >= 19 and f[19] ~= nil and f[19] ~= ""))
+        if hasExt then
+            AB.presetsHaveExtendedStats = true
+        end
         local entry = {
             id = parsedId,
             key = f[3] or "custom",
@@ -712,6 +827,18 @@ local function HandleAddonMessage(payload)
             mobDmg = ParseFloat(f[7], 1.0),
             bossHp = ParseFloat(f[8], 1.0),
             bossDmg = ParseFloat(f[9], 1.0),
+            mobMana = mMana,
+            mobArmor = mArmor,
+            mobCC = mCC,
+            mobAtk = mAtk,
+            mobScale = mScale,
+            bossMana = bMana,
+            bossArmor = bArmor,
+            bossCC = bCC,
+            bossAtk = bAtk,
+            bossScale = bScale,
+            respawn = respawnVal,
+            hasExtended = hasExt,
             mobLvlMode = mobMode,
             mobLvlVal = mobVal,
             bossLvlMode = bossMode,
@@ -722,15 +849,21 @@ local function HandleAddonMessage(payload)
             gold = ParseFloat(f[15], 1.0),
             rep = ParseFloat(f[16], 1.0)
         }
-        if table.getn(AB.incomingPresets) < MAX_PRESETS then
+        local replaced = false
+        local curCount = table.getn(AB.incomingPresets)
+        for i = 1, curCount do
+            if AB.incomingPresets[i] and AB.incomingPresets[i].id == parsedId then
+                AB.incomingPresets[i] = entry
+                replaced = true
+                break
+            end
+        end
+        if not replaced and curCount < MAX_CATALOG_PRESETS then
             SafeInsert(AB.incomingPresets, entry)
         end
 
     elseif op == "PRESET_END" then
         if AB.incomingPresets and table.getn(AB.incomingPresets) > 0 then
-            table.sort(AB.incomingPresets, function(a, b)
-                return (a.id or 0) < (b.id or 0)
-            end)
             AB.presets = AB.incomingPresets
             AB.presetsSynced = true
             local _, idx = FindPresetById(AB.activePresetId)
@@ -786,8 +919,18 @@ local function HandleAddonMessage(payload)
             AB.ceilOvr = ParseInt(fcParts[2], -1)
         end
 
+        local newRank = 1
+        if n >= 24 and f[24] ~= nil and f[24] ~= "" then
+            newRank = ParseInt(f[24], 1)
+            if newRank < 1 then newRank = 1 end
+            local maxR = (AB.mythicMaxRank and AB.mythicMaxRank >= 1) and AB.mythicMaxRank or MAX_MYTHIC_RANK
+            if newRank > maxR then newRank = maxR end
+        end
+        AB.mythicRank = newRank
+
         AB.serverSynced = true
         SyncSelectionToActiveIfChanged(AB.activePresetId)
+        SyncRankToActiveIfChanged(AB.mythicRank)
         PopulateTuningInputs(false)
         HandleInstanceEntryAutomation()
         UpdateMainUI()
@@ -1015,22 +1158,86 @@ PopulateStatInputs = function(forceReset)
     end
 end
 
-local function UpdateTuningLayout()
+local function SetTopLeftY(frame, x, y)
+    if not frame then
+        return
+    end
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", TurtleAutoBalanceFrame, "TOPLEFT", x, y)
+end
+
+local function SetTopRightY(frame, x, y)
+    if not frame then
+        return
+    end
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPRIGHT", TurtleAutoBalanceFrame, "TOPRIGHT", x, y)
+end
+
+local function UpdateTuningLayout(mythicVisible)
     if not TurtleAutoBalanceFrame or not TurtleAutoBalanceTuningPanel then
         return
     end
-    local open = TurtleAutoBalanceDB and TurtleAutoBalanceDB.tuningOpen
-    if open then
+    local tuningOpen = TurtleAutoBalanceDB and TurtleAutoBalanceDB.tuningOpen
+    local compareOpen = (not tuningOpen) and TurtleAutoBalanceDB and TurtleAutoBalanceDB.compareOpen
+
+    local y = -264
+    if mythicVisible and TurtleAutoBalanceMythicPanel then
+        SetTopLeftY(TurtleAutoBalanceMythicPanel, 18, y)
+        TurtleAutoBalanceMythicPanel:Show()
+        y = y - 56
+    elseif TurtleAutoBalanceMythicPanel then
+        TurtleAutoBalanceMythicPanel:Hide()
+    end
+
+    SetTopLeftY(TurtleAutoBalanceLevelPanel, 18, y)
+    y = y - 78
+
+    SetTopLeftY(TurtleAutoBalanceAutoPopupCheck, 18, y)
+    SetTopLeftY(TurtleAutoBalanceAutoApplyCheck, 176, y)
+    SetTopLeftY(TurtleAutoBalanceShowHudCheck, 352, y)
+    y = y - 30
+
+    SetTopLeftY(TurtleAutoBalancePrefSummaryText, 20, y - 4)
+    SetTopLeftY(TurtleAutoBalanceApplyPrefBtn, 224, y)
+    SetTopLeftY(TurtleAutoBalanceToggleCompareBtn, 326, y)
+    SetTopRightY(TurtleAutoBalanceToggleTuningBtn, -18, y)
+    y = y - 30
+
+    SetTopLeftY(TurtleAutoBalanceAckBanner, 18, y)
+    y = y - 34
+
+    if tuningOpen then
+        if TurtleAutoBalanceComparePanel then TurtleAutoBalanceComparePanel:Hide() end
+        SetTopLeftY(TurtleAutoBalanceTuningPanel, 18, y)
         TurtleAutoBalanceTuningPanel:Show()
-        TurtleAutoBalanceFrame:SetHeight(700)
+        TurtleAutoBalanceFrame:SetHeight((-y) + 220)
         if TurtleAutoBalanceToggleTuningBtn then
-            TurtleAutoBalanceToggleTuningBtn:SetText("<< Hide Tuning")
+            TurtleAutoBalanceToggleTuningBtn:SetText("Hide Tuning")
+        end
+        if TurtleAutoBalanceToggleCompareBtn then
+            TurtleAutoBalanceToggleCompareBtn:SetText("Compare")
+        end
+    elseif compareOpen and TurtleAutoBalanceComparePanel then
+        TurtleAutoBalanceTuningPanel:Hide()
+        SetTopLeftY(TurtleAutoBalanceComparePanel, 18, y)
+        TurtleAutoBalanceComparePanel:Show()
+        TurtleAutoBalanceFrame:SetHeight((-y) + 178)
+        if TurtleAutoBalanceToggleTuningBtn then
+            TurtleAutoBalanceToggleTuningBtn:SetText("Live Tuning")
+        end
+        if TurtleAutoBalanceToggleCompareBtn then
+            TurtleAutoBalanceToggleCompareBtn:SetText("Hide Compare")
         end
     else
         TurtleAutoBalanceTuningPanel:Hide()
-        TurtleAutoBalanceFrame:SetHeight(444)
+        if TurtleAutoBalanceComparePanel then TurtleAutoBalanceComparePanel:Hide() end
+        TurtleAutoBalanceFrame:SetHeight((-y) + 8)
         if TurtleAutoBalanceToggleTuningBtn then
-            TurtleAutoBalanceToggleTuningBtn:SetText("Live Tuning >>")
+            TurtleAutoBalanceToggleTuningBtn:SetText("Live Tuning")
+        end
+        if TurtleAutoBalanceToggleCompareBtn then
+            TurtleAutoBalanceToggleCompareBtn:SetText("Compare")
         end
     end
 
@@ -1046,7 +1253,8 @@ local function UpdateTuningLayout()
     local canStats = AB.statsCap and canTune and AB.canTuneStats
     local tuneBtns = {
         TurtleAutoBalanceApplyTuneBtn,
-        TurtleAutoBalanceResetTuneBtn
+        TurtleAutoBalanceResetTuneBtn,
+        TurtleAutoBalanceResetRatesBtn
     }
     for i = 1, table.getn(tuneBtns) do
         local b = tuneBtns[i]
@@ -1089,6 +1297,209 @@ local function UpdateTuningLayout()
     end
 end
 
+local function UpdateMythicPanel(selected, activePreset)
+    if not TurtleAutoBalanceMythicPanel or not TurtleAutoBalanceMythicPanel:IsShown() then
+        return
+    end
+
+    local maxRank = AB.mythicSupported and math.max(1, AB.mythicMaxRank or MAX_MYTHIC_RANK) or MAX_MYTHIC_RANK
+    local selRank = ParseInt(AB.selectedRank, 1)
+    if selRank < 1 then selRank = 1 end
+    if selRank > maxRank then selRank = maxRank end
+    AB.selectedRank = selRank
+
+    local actRank = ParseInt(AB.mythicRank, 1)
+    if actRank < 1 then actRank = 1 end
+    if actRank > maxRank then actRank = maxRank end
+
+    local isMythicActive = (AB.inInst and AB.activePresetId == MYTHIC_PRESET_ID)
+
+    if TurtleAutoBalanceMythicStatusText then
+        if not AB.mythicSupported then
+            TurtleAutoBalanceMythicStatusText:SetText("|cffff6644Unsupported by server (HELLO f[17] missing)|r")
+        elseif isMythicActive then
+            TurtleAutoBalanceMythicStatusText:SetText(
+                "Active: |cff44ff44R" .. tostring(actRank) ..
+                "|r  Preview: |cffffd100R" .. tostring(selRank) ..
+                " (" .. FormatMult(GetMythicRankScale(selRank)) .. " HP/Dmg)|r"
+            )
+        else
+            TurtleAutoBalanceMythicStatusText:SetText(
+                "Preview: |cffffd100R" .. tostring(selRank) ..
+                " (" .. FormatMult(GetMythicRankScale(selRank)) .. " HP/Dmg)|r |cff999999(Apply Mythic+ first)|r"
+            )
+        end
+    end
+
+    for r = 1, MAX_MYTHIC_RANK do
+        local btn = getglobal("TurtleAutoBalanceRankBtn" .. tostring(r))
+        if btn then
+            if not AB.mythicSupported then
+                btn:Show()
+                btn:Disable()
+                btn:SetText("|cff666666" .. tostring(r) .. "|r")
+            elseif r <= maxRank then
+                btn:Show()
+                btn:Enable()
+                if r == selRank and isMythicActive and r == actRank then
+                    btn:SetText("|cff44ff44[" .. tostring(r) .. "]|r")
+                elseif r == selRank then
+                    btn:SetText("|cffffd100[" .. tostring(r) .. "]|r")
+                elseif isMythicActive and r == actRank then
+                    btn:SetText("|cff44ff44" .. tostring(r) .. "*|r")
+                else
+                    btn:SetText(tostring(r))
+                end
+            else
+                btn:Hide()
+            end
+        end
+    end
+
+    if TurtleAutoBalanceApplyRankBtn then
+        if not AB.mythicSupported then
+            TurtleAutoBalanceApplyRankBtn:SetText("Unsupported")
+            TurtleAutoBalanceApplyRankBtn:Disable()
+        elseif not isMythicActive then
+            TurtleAutoBalanceApplyRankBtn:SetText("Apply Rank")
+            TurtleAutoBalanceApplyRankBtn:Disable()
+        elseif not AB.canChange then
+            TurtleAutoBalanceApplyRankBtn:SetText("Locked")
+            TurtleAutoBalanceApplyRankBtn:Disable()
+        else
+            TurtleAutoBalanceApplyRankBtn:SetText((selRank == actRank) and "Re-Apply" or "Apply Rank")
+            TurtleAutoBalanceApplyRankBtn:Enable()
+        end
+    end
+end
+
+local function FormatCompareCell(actVal, selVal, ovrVal, featOn, samePreset)
+    if featOn == false then
+        return "|cffff6644Gate Off|r |cff777777(1.00x)|r"
+    end
+    if samePreset then
+        if AB.inInst and ovrVal ~= nil and ovrVal >= 0 then
+            return "|cff44ff44*OVR " .. FormatMult(ovrVal) .. "|r |cff777777(" .. FormatMult(selVal) .. ")|r"
+        end
+        return "|cffcccccc" .. FormatMult(selVal) .. "|r"
+    end
+    if AB.inInst and ovrVal ~= nil and ovrVal >= 0 then
+        return "|cff44ff44*OVR " .. FormatMult(ovrVal) .. "|r |cff777777(" .. FormatMult(actVal) .. "->" .. FormatMult(selVal) .. ")|r"
+    end
+    if math.abs((actVal or 1.0) - (selVal or 1.0)) < 0.005 then
+        return "|cffcccccc" .. FormatMult(selVal) .. "|r |cff777777(same)|r"
+    end
+    return "|cffcccccc" .. FormatMult(actVal) .. "|r -> |cffffd100" .. FormatMult(selVal) .. "|r"
+end
+
+local function UpdateComparePanel(activePreset, selected)
+    if not TurtleAutoBalanceComparePanel or not TurtleAutoBalanceComparePanel:IsShown() then
+        return
+    end
+    local actP = activePreset or AB.presets[1]
+    local selP = selected or actP
+    if not actP or not selP then
+        return
+    end
+
+    local actMythicScale = (AB.inInst and actP.id == MYTHIC_PRESET_ID and AB.mythicSupported) and GetMythicRankScale(AB.mythicRank) or 1.0
+    local selMythicScale = (selP.id == MYTHIC_PRESET_ID and AB.mythicSupported) and GetMythicRankScale(AB.selectedRank) or 1.0
+
+    local actSuffix = (AB.inInst and actP.id == MYTHIC_PRESET_ID and AB.mythicSupported) and (" R" .. tostring(AB.mythicRank)) or ""
+    local selSuffix = (selP.id == MYTHIC_PRESET_ID and AB.mythicSupported) and (" R" .. tostring(AB.selectedRank)) or ""
+    local samePreset = (actP.id == selP.id and actSuffix == selSuffix)
+
+    if TurtleAutoBalanceCompareTitle then
+        if samePreset then
+            TurtleAutoBalanceCompareTitle:SetText(
+                "Stats: " .. ColorizeText(selP.colorHex6, selP.name .. selSuffix)
+            )
+        else
+            TurtleAutoBalanceCompareTitle:SetText(
+                "Compare: " .. ColorizeText(actP.colorHex6, actP.name .. actSuffix) ..
+                " |cff888888vs|r " .. ColorizeText(selP.colorHex6, selP.name .. selSuffix)
+            )
+        end
+    end
+
+    if TurtleAutoBalanceCompareGateText then
+        if AB.serverSynced and not AB.presetsHaveExtendedStats then
+            TurtleAutoBalanceCompareGateText:SetText("|cffffaa22Older server: extra stats are estimates|r")
+        elseif not AB.scaleAtkSpd or not AB.scaleVisualSize or not AB.scaleRespawn then
+            TurtleAutoBalanceCompareGateText:SetText("|cffffaa22Some feature gates OFF|r")
+        else
+            TurtleAutoBalanceCompareGateText:SetText("|cff88ccffPreset Scalars Only|r")
+        end
+    end
+
+    local actTag = AB.inInst and "Active" or "Current"
+    if TurtleAutoBalanceCmpColMob then
+        TurtleAutoBalanceCmpColMob:SetText(samePreset and "Mobs" or ("Mobs (" .. actTag .. " -> Selected)"))
+    end
+    if TurtleAutoBalanceCmpColBoss then
+        TurtleAutoBalanceCmpColBoss:SetText(samePreset and "Bosses" or ("Bosses (" .. actTag .. " -> Selected)"))
+    end
+
+    local actMob = {
+        (actP.mobHp or 1.0) * actMythicScale,
+        (actP.mobDmg or 1.0) * actMythicScale,
+        actP.mobMana or 1.0,
+        actP.mobArmor or 1.0,
+        actP.mobCC or 1.0,
+        actP.mobAtk or 1.0,
+        actP.mobScale or 1.0
+    }
+    local selMob = {
+        (selP.mobHp or 1.0) * selMythicScale,
+        (selP.mobDmg or 1.0) * selMythicScale,
+        selP.mobMana or 1.0,
+        selP.mobArmor or 1.0,
+        selP.mobCC or 1.0,
+        selP.mobAtk or 1.0,
+        selP.mobScale or 1.0
+    }
+    local actBoss = {
+        (actP.bossHp or 1.0) * actMythicScale,
+        (actP.bossDmg or 1.0) * actMythicScale,
+        actP.bossMana or 1.0,
+        actP.bossArmor or 1.0,
+        actP.bossCC or 1.0,
+        actP.bossAtk or 1.0,
+        actP.bossScale or 1.0
+    }
+    local selBoss = {
+        (selP.bossHp or 1.0) * selMythicScale,
+        (selP.bossDmg or 1.0) * selMythicScale,
+        selP.bossMana or 1.0,
+        selP.bossArmor or 1.0,
+        selP.bossCC or 1.0,
+        selP.bossAtk or 1.0,
+        selP.bossScale or 1.0
+    }
+
+    for i = 1, 7 do
+        local featOn = true
+        if i == 6 then featOn = AB.scaleAtkSpd end
+        if i == 7 then featOn = AB.scaleVisualSize end
+
+        local mobFs = getglobal("TurtleAutoBalanceCmpMob" .. tostring(i))
+        local bossFs = getglobal("TurtleAutoBalanceCmpBoss" .. tostring(i))
+        if mobFs then
+            mobFs:SetText(FormatCompareCell(actMob[i], selMob[i], AB.mobStatOvr[i], featOn, samePreset))
+        end
+        if bossFs then
+            bossFs:SetText(FormatCompareCell(actBoss[i], selBoss[i], AB.bossStatOvr[i], featOn, samePreset))
+        end
+    end
+
+    if TurtleAutoBalanceCmpRespawn then
+        TurtleAutoBalanceCmpRespawn:SetText(
+            FormatCompareCell(actP.respawn or 1.0, selP.respawn or 1.0, AB.respawnOvr, AB.scaleRespawn, samePreset) ..
+            "  |cff888888(Shared instance respawn scalar)|r"
+        )
+    end
+end
+
 local function UpdatePresetSliderAndCard(activePreset, prefPreset)
     local total = table.getn(AB.presets)
     if total == 0 then
@@ -1118,28 +1529,62 @@ local function UpdatePresetSliderAndCard(activePreset, prefPreset)
     local trackLeft = 44
     local trackWidth = 472
     local inset = 12
-    local btnWidth = math.min(112, math.floor((trackWidth - 8) / total))
-    for i = 1, MAX_PRESETS do
-        local tierBtn = getglobal("TurtleAutoBalanceTierBtn" .. tostring(i))
+    local visibleSlots = math.min(total, MAX_TIER_BUTTONS)
+    local btnWidth = math.min(112, math.floor((trackWidth - 8) / math.max(1, visibleSlots)))
+    local slotIndices = {}
+    if total <= MAX_TIER_BUTTONS then
+        for i = 1, total do
+            slotIndices[i] = i
+        end
+    else
+        for b = 1, MAX_TIER_BUTTONS do
+            slotIndices[b] = 1 + math.floor(((b - 1) * (total - 1) / (MAX_TIER_BUTTONS - 1)) + 0.5)
+        end
+        local hasSel = false
+        for b = 1, MAX_TIER_BUTTONS do
+            if slotIndices[b] == selIdx then
+                hasSel = true
+                break
+            end
+        end
+        if not hasSel then
+            local bestSlot = 2
+            local bestDist = total + 1
+            for b = 2, MAX_TIER_BUTTONS - 1 do
+                local d = math.abs(slotIndices[b] - selIdx)
+                if d < bestDist then
+                    bestDist = d
+                    bestSlot = b
+                end
+            end
+            slotIndices[bestSlot] = selIdx
+        end
+    end
+
+    for b = 1, MAX_TIER_BUTTONS do
+        local tierBtn = getglobal("TurtleAutoBalanceTierBtn" .. tostring(b))
         if tierBtn then
-            if i <= total then
-                local p = AB.presets[i]
+            local presetIdx = slotIndices[b]
+            if presetIdx ~= nil and AB.presets[presetIdx] then
+                local p = AB.presets[presetIdx]
                 local centerX = trackLeft + math.floor(trackWidth / 2)
                 if total > 1 then
-                    local frac = (i - 1) / (total - 1)
+                    local frac = (presetIdx - 1) / (total - 1)
                     centerX = trackLeft + inset + math.floor(frac * (trackWidth - (inset * 2)) + 0.5)
                 end
+                tierBtn.presetIdx = presetIdx
                 tierBtn:ClearAllPoints()
                 tierBtn:SetWidth(btnWidth)
                 tierBtn:SetPoint("TOP", TurtleAutoBalanceFrame, "TOPLEFT", centerX, -157)
 
                 local label = p.name
-                if i == selIdx then
+                if presetIdx == selIdx then
                     label = "[" .. p.name .. "]"
                 end
                 tierBtn:SetText(ColorizeText(p.colorHex6, label))
                 tierBtn:Show()
             else
+                tierBtn.presetIdx = nil
                 tierBtn:Hide()
             end
         end
@@ -1167,8 +1612,22 @@ local function UpdatePresetSliderAndCard(activePreset, prefPreset)
         card:SetBackdropBorderColor(cr * 0.75, cg * 0.75, cb * 0.75, 0.90)
     end
 
+    local dispMobHp = selected.mobHp
+    local dispMobDmg = selected.mobDmg
+    local dispBossHp = selected.bossHp
+    local dispBossDmg = selected.bossDmg
+    local rankTag = ""
+    if selected.id == MYTHIC_PRESET_ID and AB.mythicSupported then
+        local rScale = GetMythicRankScale(AB.selectedRank)
+        dispMobHp = dispMobHp * rScale
+        dispMobDmg = dispMobDmg * rScale
+        dispBossHp = dispBossHp * rScale
+        dispBossDmg = dispBossDmg * rScale
+        rankTag = " |cffffd100[R" .. tostring(AB.selectedRank or 1) .. "]|r"
+    end
+
     if TurtleAutoBalanceCardTitle then
-        TurtleAutoBalanceCardTitle:SetText(ColorizeText(selected.colorHex6, selected.name) .. " |cff888888(#" .. tostring(selected.id) .. ")|r")
+        TurtleAutoBalanceCardTitle:SetText(ColorizeText(selected.colorHex6, selected.name) .. rankTag .. " |cff888888(#" .. tostring(selected.id) .. ")|r")
     end
 
     if TurtleAutoBalanceCardTags then
@@ -1188,14 +1647,14 @@ local function UpdatePresetSliderAndCard(activePreset, prefPreset)
 
     if TurtleAutoBalanceCardMobLine then
         TurtleAutoBalanceCardMobLine:SetText(
-            "Mobs: |cffffffff" .. FormatMult(selected.mobHp) .. " HP / " .. FormatMult(selected.mobDmg) ..
+            "Mobs: |cffffffff" .. FormatMult(dispMobHp) .. " HP / " .. FormatMult(dispMobDmg) ..
             " Dmg|r  |cff88ccff(" .. FormatLevelRule(selected.mobLvlMode, selected.mobLvlVal) .. ")|r"
         )
     end
 
     if TurtleAutoBalanceCardBossLine then
         TurtleAutoBalanceCardBossLine:SetText(
-            "Bosses: |cffffffff" .. FormatMult(selected.bossHp) .. " HP / " .. FormatMult(selected.bossDmg) ..
+            "Bosses: |cffffffff" .. FormatMult(dispBossHp) .. " HP / " .. FormatMult(dispBossDmg) ..
             " Dmg|r  |cff88ccff(" .. FormatLevelRule(selected.bossLvlMode, selected.bossLvlVal) .. ")|r"
         )
     end
@@ -1281,7 +1740,7 @@ local function UpdateLevelShiftSection()
     end
 
     if TurtleAutoBalanceApplyLevelBtn then
-        if AB.inInst and AB.canChange then
+        if AB.inInst and AB.canChange and AB.allowCustom then
             TurtleAutoBalanceApplyLevelBtn:Enable()
         else
             TurtleAutoBalanceApplyLevelBtn:Disable()
@@ -1306,7 +1765,9 @@ UpdateMainUI = function()
         TurtleAutoBalanceShowHudCheck:SetChecked(TurtleAutoBalanceDB.showHud and 1 or nil)
     end
 
-    UpdateTuningLayout()
+    local selected = GetSelectedPreset()
+    local mythicVisible = ((selected and selected.id == MYTHIC_PRESET_ID) or (AB.inInst and AB.activePresetId == MYTHIC_PRESET_ID)) and true or false
+    UpdateTuningLayout(mythicVisible)
 
     if not TurtleAutoBalanceFrame:IsVisible() then
         return
@@ -1336,7 +1797,8 @@ UpdateMainUI = function()
     if TurtleAutoBalanceActiveBadgeText then
         if activePreset then
             local prefix = AB.inInst and "Active: " or "Preview: "
-            TurtleAutoBalanceActiveBadgeText:SetText(prefix .. ColorizeText(activePreset.colorHex6, "[" .. activePreset.name .. "]"))
+            local rankSuffix = (AB.inInst and activePreset.id == MYTHIC_PRESET_ID and AB.mythicSupported) and (" R" .. tostring(AB.mythicRank or 1)) or ""
+            TurtleAutoBalanceActiveBadgeText:SetText(prefix .. ColorizeText(activePreset.colorHex6, "[" .. activePreset.name .. rankSuffix .. "]"))
         else
             TurtleAutoBalanceActiveBadgeText:SetText("Active: |cffccccccUnknown|r")
         end
@@ -1411,6 +1873,8 @@ UpdateMainUI = function()
     end
 
     UpdatePresetSliderAndCard(activePreset, prefPreset)
+    UpdateMythicPanel(selected, activePreset)
+    UpdateComparePanel(activePreset, selected)
     UpdateLevelShiftSection()
 
     if TurtleAutoBalanceAckBanner and TurtleAutoBalanceAckText then
@@ -1458,8 +1922,9 @@ UpdateHudUI = function()
     if TurtleAutoBalanceHudText then
         if AB.inInst and activePreset then
             local shiftTag = (AB.lvlShift ~= nil and AB.lvlShift ~= 99) and (" |cffffd100" .. FormatSignedInt(AB.lvlShift) .. "|r") or ""
+            local rankSuffix = (activePreset.id == MYTHIC_PRESET_ID and AB.mythicSupported) and (" R" .. tostring(AB.mythicRank or 1)) or ""
             TurtleAutoBalanceHudText:SetText(
-                ColorizeText(activePreset.colorHex6, activePreset.name) ..
+                ColorizeText(activePreset.colorHex6, activePreset.name .. rankSuffix) ..
                 " |cffffffff" .. tostring(AB.players) .. "/" .. tostring(AB.maxPlayers) .. "|r" ..
                 " |cff88ccff(" .. FormatFloat(AB.adjPlayers, 1) .. ")|r" .. shiftTag
             )
@@ -1666,6 +2131,26 @@ local CONTROL_TOOLTIPS = {
         "Expands or collapses advanced per-instance overrides: separate Mob/Boss level modes, Drop/Extra Roll/XP/Gold/Rep multipliers, and Dynamic Level Floor & Ceiling.",
         "Also accessible anytime by Shift + Left-Clicking the minimap button or typing /ab tune."
     },
+    toggle_compare = {
+        "Preset Comparison Panel",
+        "Expands or collapses a side-by-side comparison of Active vs Selected Mob/Boss multipliers, live override replacements (*OVR), and server feature gates.",
+        "Values shown are preset scalars; final creature stats also include player-count and level scaling."
+    },
+    compare_panel = {
+        "Active vs Selected Preset Comparison",
+        "Compares all 7 Mob/Boss stat multipliers plus shared Respawn between your Active instance preset and the Selected preview preset.",
+        "Green *OVR tags highlight fields replaced by live overrides; Gate Off indicates a server config feature gate is disabled."
+    },
+    mythic_panel = {
+        "Mythic+ Key Rank (ID 11 Only)",
+        "Rank 1 uses the base Mythic+ preset. Ranks 2-10 scale Mob and Boss Health and Damage by 1.07^(rank-1).",
+        "Click a rank to preview it immediately; Apply Rank sends .ab rank only once Mythic+ is active in an instance."
+    },
+    apply_rank = {
+        "Apply Mythic+ Rank",
+        "Sends .ab rank <1..10> <mapId>:<instanceId> to scale the active Mythic+ instance.",
+        "Disabled until Mythic+ (#11) is active inside an editable instance and supported by the server."
+    },
     ack_banner = {
         "Server Status & Feedback Banner",
         "Shows the latest server confirmation ([OK]), rule notice ([Notice]), or lock reason (e.g. Combat Locked, Boss Killed, Leader Only).",
@@ -1762,7 +2247,15 @@ local CONTROL_TOOLTIPS = {
     stat_boss_scale = { "Boss Visual Scale Multiplier", "Preset scalar for boss model size (0.25..3.0, or -1 to inherit). Gated by server config." },
     stat_respawn = { "Instance Respawn Delay Multiplier", "Shared instance-wide respawn delay multiplier (0.10..10.0, or -1 to inherit). Updates future death timers; does not alter already-scheduled respawns. Gated by server config." },
     stats_apply = { "Apply Live Stat Overrides", "Validates all Mob, Boss, and Respawn fields and applies them atomically to the current instance while keeping XP/gold rewards independent." },
-    stats_reset = { "Reset Live Stat Overrides", "Resets all Mob, Boss, and Respawn stat overrides back to -1 (inherit from active preset) without changing your preset, level rules, or reward rates." }
+    stats_reset = { "Reset Live Stat Overrides", "Resets all Mob, Boss, and Respawn stat overrides back to -1 (inherit from active preset) without changing your preset, level rules, or reward rates." },
+    diag_mapstat = { "Inspect Instance Map Stats", "Runs .ab mapstat and prints full instance scaling details (player/creature level ranges, tracked creatures, effective rates, and overrides) to chat." },
+    diag_creaturestat = { "Inspect Targeted Creature", "Runs .ab creaturestat on your current target and prints its base vs scaled HP, mana, damage, armor, CC, attack speed, scale, respawn, XP, and money multipliers to chat." },
+    diag_info = { "Server AutoBalance Info", "Runs .ab info and prints global AutoBalance config status (enabled state, level/reward scaling, presets, and your preferred preset) to chat." },
+    diag_reset_rates = { "Reset Rate Overrides Only", "Runs .ab rates reset to clear Drop, Extra Rolls, XP, Gold, and Rep overrides back to the active preset without resetting level or stat overrides." },
+    gm_getoffset = { "Get Difficulty Offset", "Runs .ab getoffset and prints the current global PlayerCountDifficultyOffset to chat." },
+    gm_offset_box = { "Global Player Count Offset (-128..127)", "Enter a whole number to shift effective player count globally across all scaled instances. Requires Developer/GM rank (SEC_DEVELOPER) on the server." },
+    gm_setoffset = { "Set Global Difficulty Offset (GM)", "Runs .ab setoffset <N> and schedules a refresh of all scaled instances. Server enforces SEC_DEVELOPER permission." },
+    gm_reload = { "Reload Server Config (Admin)", "Runs .ab reload to reload mod-twow-autobalance.conf settings on the server. Server enforces SEC_ADMINISTRATOR permission." }
 }
 
 function TurtleAutoBalance_ShowControlTip(owner, key)
@@ -1782,9 +2275,15 @@ function TurtleAutoBalance_ShowControlTip(owner, key)
     if tip[3] then
         GameTooltip:AddLine(tip[3], 0.70, 0.88, 1.0, 1)
     end
-    if (key == "apply_preset" or key == "apply_default" or key == "tune_apply") and AB.inInst and not AB.canChange then
+    if (key == "apply_preset" or key == "apply_default" or key == "tune_apply" or key == "apply_rank") and AB.inInst and not AB.canChange then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(GetLockReason(), 1.0, 0.35, 0.35, 1)
+    elseif key == "apply_rank" and not AB.mythicSupported then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("This server did not advertise Mythic+ rank support (HELLO f[17] missing).", 1.0, 0.35, 0.35, 1)
+    elseif key == "apply_rank" and not (AB.inInst and AB.activePresetId == MYTHIC_PRESET_ID) then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Apply Mythic+ (#11) to the active instance first before applying a rank.", 1.0, 0.75, 0.25, 1)
     elseif key == "tune_mob_val" then
         GameTooltip:AddLine("Current Mode: " .. (LEVEL_MODE_LABELS[AB.editMobLvlMode] or "Preset"), 1.0, 0.85, 0.2)
     elseif key == "tune_boss_val" then
@@ -1797,7 +2296,7 @@ function TurtleAutoBalance_OnTierEnter(btn)
     if not btn or not GameTooltip then
         return
     end
-    local idx = btn.GetID and btn:GetID() or nil
+    local idx = btn.presetIdx or (btn.GetID and btn:GetID()) or nil
     local p = idx and AB.presets[idx] or nil
     if not p then
         return
@@ -1820,7 +2319,7 @@ function TurtleAutoBalance_OnLoad()
         AB.presets = CloneFallbackPresets()
     end
     local _, idx = FindPresetById(AB.activePresetId)
-    AB.selectedPresetIdx = idx or 2
+    AB.selectedPresetIdx = idx or 1
     SafeInsert(UISpecialFrames, "TurtleAutoBalanceFrame")
     if TurtleAutoBalanceFrame then
         TurtleAutoBalanceFrame:SetBackdropColor(0.06, 0.07, 0.10, 0.95)
@@ -1978,7 +2477,7 @@ function TurtleAutoBalance_OnSetSelectedDefault()
 end
 
 function TurtleAutoBalance_OnApplyPrefClick()
-    local pref = FindPresetById(AB.prefPresetId)
+    local pref = FindPresetById(AB.prefPresetId) or FindPresetById(AB.defaultPresetId)
     if not pref then
         return
     end
@@ -2081,6 +2580,12 @@ local function ReadFloorCeilInputs()
 end
 
 function TurtleAutoBalance_ApplyLevelShift()
+    if not AB.allowCustom then
+        AB.ackOk = false
+        AB.ackMessage = "Custom level tuning is disabled for this character."
+        UpdateMainUI()
+        return
+    end
     if not AB.inInst or not AB.canChange then
         AB.ackOk = false
         AB.ackMessage = GetLockReason()
@@ -2145,7 +2650,84 @@ end
 function TurtleAutoBalance_ToggleTuning()
     EnsureSavedVars()
     TurtleAutoBalanceDB.tuningOpen = not TurtleAutoBalanceDB.tuningOpen
+    if TurtleAutoBalanceDB.tuningOpen then
+        TurtleAutoBalanceDB.compareOpen = false
+    end
     UpdateMainUI()
+end
+
+function TurtleAutoBalance_ToggleCompare()
+    EnsureSavedVars()
+    TurtleAutoBalanceDB.compareOpen = not TurtleAutoBalanceDB.compareOpen
+    if TurtleAutoBalanceDB.compareOpen then
+        TurtleAutoBalanceDB.tuningOpen = false
+    end
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_SelectMythicRank(rank)
+    if not AB.mythicSupported then
+        return
+    end
+    local r = ParseInt(rank, 1)
+    local maxR = math.max(1, AB.mythicMaxRank or MAX_MYTHIC_RANK)
+    if r < 1 then r = 1 end
+    if r > maxR then r = maxR end
+    AB.selectedRank = r
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_ApplyMythicRank()
+    if not AB.mythicSupported then
+        AB.ackOk = false
+        AB.ackMessage = "Server does not support Mythic+ rank scaling."
+        UpdateMainUI()
+        return
+    end
+    if not AB.inInst or AB.activePresetId ~= MYTHIC_PRESET_ID then
+        AB.ackOk = false
+        AB.ackMessage = "Apply Mythic+ (#11) to an active instance before applying a rank."
+        UpdateMainUI()
+        return
+    end
+    if not AB.canChange then
+        AB.ackOk = false
+        AB.ackMessage = GetLockReason()
+        UpdateMainUI()
+        return
+    end
+    local r = ParseInt(AB.selectedRank, 1)
+    SendSetRank(r)
+    AB.ackOk = nil
+    AB.ackMessage = "Applying Mythic+ Rank " .. tostring(r) .. " (" .. FormatMult(GetMythicRankScale(r)) .. " HP/Dmg)..."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_OnRankBtnEnter(btn)
+    if not btn or not GameTooltip then
+        return
+    end
+    local r = btn.GetID and btn:GetID() or 1
+    local scale = GetMythicRankScale(r)
+    GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine("Mythic+ Rank " .. tostring(r), 0.78, 0.45, 1.0)
+    if not AB.mythicSupported then
+        GameTooltip:AddLine("Unsupported on this server (HELLO f[17] missing).", 1.0, 0.35, 0.35, 1)
+    else
+        GameTooltip:AddDoubleLine("HP & Damage Scale:", FormatMult(scale), 0.7, 0.7, 0.7, 1.0, 0.85, 0.2)
+        if r == 1 then
+            GameTooltip:AddLine("Rank 1 uses the base Mythic+ preset with no extra rank multiplier.", 1, 1, 1, 1)
+        else
+            GameTooltip:AddLine("Scales Mythic+ mob & boss HP/Damage by 1.07^(" .. tostring(r - 1) .. ").", 1, 1, 1, 1)
+        end
+        if AB.inInst and AB.activePresetId == MYTHIC_PRESET_ID then
+            GameTooltip:AddLine("Click to preview, then click Apply Rank to send .ab rank.", 0.7, 0.88, 1.0, 1)
+        else
+            GameTooltip:AddLine("Click to preview now; Apply Mythic+ (#11) first to send .ab rank.", 0.7, 0.88, 1.0, 1)
+        end
+    end
+    GameTooltip:Show()
 end
 
 function TurtleAutoBalance_CycleMobLevelMode()
@@ -2228,14 +2810,15 @@ function TurtleAutoBalance_ApplyTune()
     local mobVal = (mobMode == -1) and 0 or math.floor(ClampNumber(TurtleAutoBalanceMobLvlValBox and TurtleAutoBalanceMobLvlValBox:GetText(), -10, maxLvl, 0) + 0.5)
     local bossVal = (bossMode == -1) and 0 or math.floor(ClampNumber(TurtleAutoBalanceBossLvlValBox and TurtleAutoBalanceBossLvlValBox:GetText(), -10, maxLvl, 0) + 0.5)
 
-    local dropOvr = ReadRateInput(TurtleAutoBalanceDropBox, 0.2, 5.0)
-    local rollsOvr = ReadRateInput(TurtleAutoBalanceRollsBox, 0, 5)
+    local dropOvr = ReadRateInput(TurtleAutoBalanceDropBox, 0.1, AB.maxDropRate or 5)
+    local rollsOvr = ReadRateInput(TurtleAutoBalanceRollsBox, 0, AB.maxExtraRolls or 5)
     if rollsOvr >= 0 then
         rollsOvr = math.floor(rollsOvr + 0.5)
     end
-    local xpOvr = ReadRateInput(TurtleAutoBalanceXpBox, 0.1, 5.0)
-    local goldOvr = ReadRateInput(TurtleAutoBalanceGoldBox, 0.1, 5.0)
-    local repOvr = ReadRateInput(TurtleAutoBalanceRepBox, 0.1, 5.0)
+    local maxReward = AB.maxRewardMultiplier or 10
+    local xpOvr = ReadRateInput(TurtleAutoBalanceXpBox, 0.1, maxReward)
+    local goldOvr = ReadRateInput(TurtleAutoBalanceGoldBox, 0.1, maxReward)
+    local repOvr = ReadRateInput(TurtleAutoBalanceRepBox, 0.1, maxReward)
     local fl, ce = ReadFloorCeilInputs()
     local ls = (AB.editLevelShift ~= nil) and AB.editLevelShift or 99
 
@@ -2395,6 +2978,84 @@ function TurtleAutoBalance_ResetStats()
     SendResetStats(AB.mapId, AB.instId)
     AB.ackOk = nil
     AB.ackMessage = "Resetting mob & boss stat overrides to preset defaults..."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunMapStat()
+    SendSilentAB("mapstat", nil)
+    AB.ackOk = true
+    AB.ackMessage = "Requested instance map stats (.ab mapstat) - see chat."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunCreatureStat()
+    if UnitExists and not UnitExists("target") then
+        AB.ackOk = false
+        AB.ackMessage = "Select a creature target first to inspect its AutoBalance stats."
+        UpdateMainUI()
+        return
+    end
+    SendSilentAB("creaturestat", nil)
+    AB.ackOk = true
+    AB.ackMessage = "Requested target creature stats (.ab creaturestat) - see chat."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunServerInfo()
+    SendSilentAB("info", nil)
+    AB.ackOk = true
+    AB.ackMessage = "Requested server AutoBalance info (.ab info) - see chat."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_ResetRates()
+    if not AB.allowCustom then
+        AB.ackOk = false
+        AB.ackMessage = "Custom tuning is disabled by server configuration (allowCustom=0)."
+        UpdateMainUI()
+        return
+    end
+    if not AB.inInst or not AB.canChange then
+        AB.ackOk = false
+        AB.ackMessage = GetLockReason()
+        UpdateMainUI()
+        return
+    end
+    SendSilentAB("rates reset", "TUNE")
+    AB.ackOk = nil
+    AB.ackMessage = "Resetting rate overrides back to preset defaults..."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunGetOffset()
+    SendSilentAB("getoffset", nil)
+    AB.ackOk = true
+    AB.ackMessage = "Requested PlayerCountDifficultyOffset (.ab getoffset) - see chat."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunSetOffset()
+    local raw = TurtleAutoBalanceOffsetBox and TrimString(TurtleAutoBalanceOffsetBox:GetText() or "") or ""
+    local num = tonumber(raw)
+    if num == nil or math.floor(num) ~= num or num < -128 or num > 127 then
+        AB.ackOk = false
+        AB.ackMessage = "Offset must be a whole number from -128 to 127."
+        UpdateMainUI()
+        return
+    end
+    if TurtleAutoBalanceOffsetBox then
+        TurtleAutoBalanceOffsetBox:ClearFocus()
+    end
+    SendSilentAB("setoffset " .. tostring(num), nil)
+    AB.ackOk = true
+    AB.ackMessage = "Sent .ab setoffset " .. tostring(num) .. " (see chat for server response)."
+    UpdateMainUI()
+end
+
+function TurtleAutoBalance_RunReloadConfig()
+    SendSilentAB("reload", nil)
+    AB.ackOk = true
+    AB.ackMessage = "Sent .ab reload (see chat for server response)."
     UpdateMainUI()
 end
 
@@ -2559,7 +3220,38 @@ SlashCmdList["TURTLEAUTOBALANCE"] = function(msg)
     elseif cmd == "tune" then
         EnsureSavedVars()
         TurtleAutoBalanceDB.tuningOpen = true
+        TurtleAutoBalanceDB.compareOpen = false
         TurtleAutoBalance_Show()
+    elseif cmd == "compare" then
+        EnsureSavedVars()
+        TurtleAutoBalanceDB.compareOpen = true
+        TurtleAutoBalanceDB.tuningOpen = false
+        TurtleAutoBalance_Show()
+    elseif cmd == "rank" then
+        local rankArg = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        local r = tonumber(rankArg)
+        local maxR = (AB.mythicSupported and AB.mythicMaxRank >= 1) and AB.mythicMaxRank or MAX_MYTHIC_RANK
+        if not AB.mythicSupported then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Mythic+ rank scaling is not supported by this server.")
+            return
+        end
+        if r == nil or math.floor(r) ~= r or r < 1 or r > maxR then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Usage: /ab rank <1.." .. tostring(maxR) .. ">")
+            return
+        end
+        AB.selectedRank = r
+        if not AB.inInst or AB.activePresetId ~= MYTHIC_PRESET_ID then
+            UpdateMainUI()
+            DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Previewing Mythic+ Rank " .. tostring(r) .. ". Apply Mythic+ (#11) inside an instance first to send .ab rank.")
+            return
+        end
+        if not AB.canChange then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffffaa22[AutoBalance]|r " .. GetLockReason())
+            return
+        end
+        SendSetRank(r)
+        UpdateMainUI()
+        DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Applying Mythic+ Rank " .. tostring(r) .. ".")
     elseif cmd == "minimap" then
         EnsureSavedVars()
         TurtleAutoBalanceDB.showMinimap = not TurtleAutoBalanceDB.showMinimap
@@ -2567,9 +3259,14 @@ SlashCmdList["TURTLEAUTOBALANCE"] = function(msg)
         DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Minimap button " .. (TurtleAutoBalanceDB.showMinimap and "shown" or "hidden") .. ".")
     elseif cmd == "preset" then
         local targetArg = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        if targetArg == "" or string.lower(targetArg) == "list" then
+            DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Synced presets: " .. FormatAvailablePresetsHint())
+            SendSilentAB("preset list", nil)
+            return
+        end
         local preset, pIdx = FindPresetByKeyOrName(targetArg)
         if not preset then
-            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Unknown preset '" .. tostring(targetArg) .. "'. Try traveler (0), adventurer (1), veteran (2), heroic (3) or aliases easy/normal/hard.")
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Unknown preset '" .. tostring(targetArg) .. "'. Available: " .. FormatAvailablePresetsHint())
             return
         end
         AB.selectedPresetIdx = pIdx
@@ -2586,7 +3283,84 @@ SlashCmdList["TURTLEAUTOBALANCE"] = function(msg)
             UpdateMainUI()
             DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Setting preferred default to " .. ColorizeText(preset.colorHex6, preset.name) .. ".")
         end
+    elseif cmd == "pref" then
+        local targetArg = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        if targetArg == "" or string.lower(targetArg) == "list" then
+            SendSilentAB("pref", nil)
+            return
+        end
+        local preset, pIdx = FindPresetByKeyOrName(targetArg)
+        if not preset then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Unknown preset '" .. tostring(targetArg) .. "'. Available: " .. FormatAvailablePresetsHint())
+            return
+        end
+        AB.selectedPresetIdx = pIdx
+        SendPrefPreset(preset.id)
+        UpdateHudUI()
+        UpdateMainUI()
+        DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[AutoBalance]|r Setting preferred default to " .. ColorizeText(preset.colorHex6, preset.name) .. ".")
+    elseif cmd == "mapstat" or cmd == "map" then
+        TurtleAutoBalance_RunMapStat()
+    elseif cmd == "creaturestat" or cmd == "creature" or cmd == "target" then
+        TurtleAutoBalance_RunCreatureStat()
+    elseif cmd == "info" or cmd == "status" then
+        TurtleAutoBalance_RunServerInfo()
+    elseif cmd == "getoffset" then
+        TurtleAutoBalance_RunGetOffset()
+    elseif cmd == "setoffset" then
+        local offsetArg = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        local num = tonumber(offsetArg)
+        if num == nil or math.floor(num) ~= num or num < -128 or num > 127 then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Usage: /ab setoffset <-128..127>")
+            return
+        end
+        SendSilentAB("setoffset " .. tostring(num), nil)
+    elseif cmd == "reload" then
+        TurtleAutoBalance_RunReloadConfig()
+    elseif cmd == "levelshift" then
+        local shiftArg = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        if shiftArg == "" then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Usage: /ab levelshift <-3..+3|preset>")
+            return
+        end
+        local lowerShift = string.lower(shiftArg)
+        local shiftVal = 99
+        if lowerShift ~= "preset" and lowerShift ~= "unset" and lowerShift ~= "reset" then
+            local n = tonumber(shiftArg)
+            if n == nil or math.floor(n) ~= n or (n ~= 99 and (n < -3 or n > 3)) then
+                DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Invalid level shift. Use -3..+3 or 'preset'.")
+                return
+            end
+            shiftVal = n
+        end
+        if not AB.inInst or not AB.canChange then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffffaa22[AutoBalance]|r " .. GetLockReason())
+            return
+        end
+        local fl, ce = ReadFloorCeilInputs()
+        SendLevelShift(shiftVal, fl, ce)
+    elseif cmd == "rates" then
+        local restArgs = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        if restArgs == "" then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Usage: /ab rates <drop|rolls|xp|gold|rep|reset> [value]")
+            return
+        end
+        SendSilentAB("rates " .. restArgs, "TUNE")
+    elseif cmd == "level" then
+        local restArgs = TrimString(string.sub(raw, string.len(tokens[1]) + 1))
+        if restArgs == "" then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Usage: /ab level <mob|boss> <inherit|offset|fixed|player|preset> [value]")
+            return
+        end
+        SendSilentAB("level " .. restArgs, "TUNE")
+    elseif cmd == "stats" then
+        local restArgs = string.lower(TrimString(string.sub(raw, string.len(tokens[1]) + 1)))
+        if restArgs == "" or restArgs == "show" then
+            SendSilentAB("stats show", nil)
+        else
+            DEFAULT_CHAT_FRAME:AddMessage("|cffff6655[AutoBalance]|r Use /ab tune for live stat boxes, or /ab stats show for chat readout.")
+        end
     else
-        DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[Turtle AutoBalance]|r UI: /ab, /abui, /autobalance [show / hide / sync / reset / preset <id or key> / hud / tune / minimap]  (Server CLI uses .ab)")
+        DEFAULT_CHAT_FRAME:AddMessage("|cff44ccff[Turtle AutoBalance]|r /ab [show | hide | sync | reset | preset <id|key|list> | pref <id|key> | levelshift <-3..3|preset> | rates <...> | level <...> | stats [show] | mapstat | target | info | hud | tune | minimap | getoffset | setoffset <N> | reload]")
     end
 end
