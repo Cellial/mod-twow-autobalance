@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
+#include <unordered_set>
 
 namespace AutoBalanceScaling
 {
@@ -81,12 +83,20 @@ uint32 GetMapBaseCapacity(Map* map)
     if (!map)
         return 5;
 
-    uint32 const nativeCap = sAutoBalanceMgr.GetNativeMapCapacity(map->GetId());
-    if (nativeCap > 0)
-        return nativeCap;
+    uint32 const mapId = map->GetId();
+    uint32 const nativeCap = sAutoBalanceMgr.GetNativeMapCapacity(mapId);
 
     if (map->IsRaid())
-        return 40;
+        return nativeCap > 0 ? nativeCap : 40;
+
+    // In Vanilla/vMaNGOS map_template, most 5-player MAP_INSTANCE dungeons (e.g. RFC 389,
+    // Deadmines 36) have max_players = 10 to allow 10-player raid-group entry, not as their
+    // intended group capacity. Only Blackrock Spire (Map 229, UBRS) is natively 10-player.
+    if (mapId == 229)
+        return nativeCap > 0 ? nativeCap : 10;
+
+    if (nativeCap > 0 && nativeCap < 5)
+        return nativeCap;
 
     return 5;
 }
@@ -145,7 +155,7 @@ MapScalingContext GetMapScalingContext(Map* map)
     }
 
     uint32 const maxPlayers = ResolveMapMaxPlayers(map, activePlayers, isRaidGroup);
-    return {maxPlayers, map->IsRaid() || maxPlayers > 5 || isRaidGroup};
+    return {maxPlayers, map->IsRaid() || maxPlayers > 5};
 }
 
 uint32 GetMapMaxPlayers(Map* map)
@@ -186,6 +196,56 @@ bool ShouldMapBeEnabled(Map* map)
     }
 }
 
+static bool IsKnownDungeonBossEntry(uint32 entry)
+{
+    // Verified against local TortoiseWoW/vMaNGOS creature_template: Vanilla 5-player/BRS
+    // dungeon bosses use rank=1 (CREATURE_ELITE_ELITE) without CREATURE_FLAG_EXTRA_INSTANCE_BIND
+    // and often have empty or EventAI script_name.
+    static std::unordered_set<uint32> const kDungeonBossEntries = {
+        // Ragefire Chasm (Map 389)
+        11517, 11518, 11519, 11520,
+        // Deadmines (Map 36)
+        639, 642, 643, 644, 645, 646, 647, 1763,
+        // Wailing Caverns (Map 43)
+        3653, 3654, 3669, 3670, 3671, 3673, 3674, 5775,
+        // Shadowfang Keep (Map 33)
+        3872, 3886, 3887, 3914, 3927, 4274, 4275, 4278, 4279,
+        // Stormwind Stockade (Map 34)
+        1663, 1666, 1696, 1716, 1717,
+        // Blackfathom Deeps (Map 48)
+        4829, 4830, 4831, 4832, 4887, 6243, 12876, 12902,
+        // Razorfen Kraul (Map 47)
+        4420, 4421, 4422, 4424, 4428, 6168,
+        // Gnomeregan (Map 90)
+        6228, 6229, 6231, 6235, 7079, 7361, 7800,
+        // Scarlet Monastery (Map 189)
+        3974, 3975, 3976, 3977, 3983, 4542, 4543, 6487,
+        // Razorfen Downs (Map 129)
+        7355, 7356, 7357, 7358, 8567,
+        // Uldaman (Map 70)
+        2748, 4854, 6906, 6910, 7023, 7206, 7228, 7291,
+        // Zul'Farrak (Map 209)
+        7267, 7271, 7272, 7273, 7274, 7275, 7795, 7796, 7797, 8127,
+        // Maraudon (Map 349)
+        12201, 12203, 12225, 12236, 12258, 13282, 13596, 13601,
+        // Sunken Temple (Map 109)
+        5709, 5710, 5712, 5713, 5714, 5715, 5716, 5717, 5719, 5720, 5721, 5722, 8443, 8580,
+        // Blackrock Depths (Map 230)
+        8923, 8929, 8983, 9016, 9017, 9018, 9019, 9024, 9025, 9027, 9028, 9029, 9030, 9031, 9032, 9033,
+        9034, 9035, 9036, 9037, 9038, 9039, 9040, 9041, 9042, 9056, 9156, 9319, 9499, 9502, 9537, 9543, 9938,
+        // Blackrock Spire (Map 229)
+        9196, 9236, 9237, 9568, 9736, 9816, 10220, 10268, 10339, 10363, 10429, 10430, 10509, 10584, 10596, 10899,
+        // Scholomance (Map 289)
+        1853, 10433, 10502, 10503, 10504, 10505, 10506, 10507, 10508, 10901, 11261, 11622,
+        // Stratholme (Map 329)
+        10435, 10436, 10437, 10438, 10439, 10440, 10516, 10558, 10808, 10811, 10812, 10813, 10997, 11032, 11120, 11121,
+        // Dire Maul (Map 429)
+        11447, 11467, 11486, 11487, 11488, 11489, 11490, 11492, 11496, 11497, 11498, 11501, 14321, 14322,
+        14323, 14324, 14325, 14326, 14327, 14354
+    };
+    return kDungeonBossEntries.find(entry) != kDungeonBossEntries.end();
+}
+
 bool IsBoss(Creature* creature)
 {
     if (!creature)
@@ -195,10 +255,17 @@ bool IsBoss(Creature* creature)
     if (!cinfo)
         return false;
 
-    if (cinfo->rank == CREATURE_ELITE_WORLDBOSS || cinfo->rank == CREATURE_ELITE_RAREELITE)
+    if (cinfo->rank == CREATURE_ELITE_WORLDBOSS)
         return true;
 
     if (creature->HasExtraFlag(CREATURE_FLAG_EXTRA_INSTANCE_BIND))
+        return true;
+
+    std::string const scriptName = creature->GetScriptName();
+    if (scriptName.rfind("boss_", 0) == 0)
+        return true;
+
+    if (IsKnownDungeonBossEntry(creature->GetEntry()))
         return true;
 
     return false;
