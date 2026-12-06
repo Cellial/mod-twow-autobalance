@@ -16,6 +16,7 @@
 #include "Log.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace AutoBalanceScaling
 {
@@ -630,10 +631,7 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
     if (cInfo.baseData.baseMana == 0)
         cInfo.baseData.baseMana = cinfo->mana_min;
 
-    float const nativeBaseArmor = creature->GetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE);
-    cInfo.baseData.baseArmor = (nativeBaseArmor > 0.0f)
-        ? static_cast<uint32>(std::round(nativeBaseArmor))
-        : cinfo->armor;
+    cInfo.baseData.baseArmor = creature->GetCreateResistance(SPELL_SCHOOL_NORMAL);
     cInfo.baseData.baseMinDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE);
     cInfo.baseData.baseMaxDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE);
     if (cInfo.baseData.baseMinDamage <= 0.0f && cinfo->dmg_min > 0.0f)
@@ -732,7 +730,8 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
     cInfo.damageMultiplier = std::max(sABConfig.GetMinDamageModifier(), defaultMultiplier * statMod.global * statMod.damage * presetDmg);
     cInfo.healthMultiplier = std::max(sABConfig.GetMinHPModifier(), defaultMultiplier * statMod.global * statMod.health * presetHp);
     cInfo.manaMultiplier   = std::max(sABConfig.GetMinManaModifier(), defaultMultiplier * statMod.global * statMod.mana * presetMana);
-    cInfo.armorMultiplier  = std::max(0.0f, defaultMultiplier * statMod.global * statMod.armor * presetArmor);
+    cInfo.armorMultiplier  = statMod.armor == 0.0f
+        ? 1.0f : std::max(0.0f, defaultMultiplier * statMod.global * statMod.armor * presetArmor);
 
     float const baseCC = std::min(sABConfig.GetMaxCCDurationModifier(),
                          std::max(sABConfig.GetMinCCDurationModifier(), defaultMultiplier * statMod.ccduration));
@@ -782,7 +781,8 @@ void CalculateMultipliers(Map* map, Creature* creature, AutoBalanceMapInfo const
 
             cInfo.scaledHealthMultiplier = std::max(sABConfig.GetMinHPModifier(), cInfo.healthMultiplier * hpRatio);
             cInfo.scaledDamageMultiplier = std::max(sABConfig.GetMinDamageModifier(), cInfo.damageMultiplier * dmgRatio);
-            cInfo.scaledArmorMultiplier  = std::max(0.0f, cInfo.armorMultiplier * armorRatio);
+            cInfo.scaledArmorMultiplier  = statMod.armor == 0.0f
+                ? 1.0f : std::max(0.0f, cInfo.armorMultiplier * armorRatio);
             cInfo.scaledManaMultiplier   = (cInfo.baseData.baseMana > 0) ? (cInfo.manaMultiplier * manaRatio) : 0.0f;
 
             baselineScaledHealth = std::max(sABConfig.GetMinHPModifier(), baselineHealthMult * hpRatio);
@@ -862,7 +862,8 @@ void ApplyCreatureStats(Creature* creature, AutoBalanceCreatureInfo const& cInfo
 
     uint32 const newMaxHealth = std::max(1u, static_cast<uint32>(std::round(static_cast<float>(cInfo.baseData.baseHealth) * cInfo.scaledHealthMultiplier)));
     uint32 const newMaxMana   = static_cast<uint32>(std::round(static_cast<float>(cInfo.baseData.baseMana) * cInfo.scaledManaMultiplier));
-    uint32 const newArmor     = static_cast<uint32>(std::round(static_cast<float>(cInfo.baseData.baseArmor) * cInfo.scaledArmorMultiplier));
+    int32 const newArmor      = static_cast<int32>(std::min<double>(std::numeric_limits<int32>::max(),
+        std::round(static_cast<double>(cInfo.baseData.baseArmor) * cInfo.scaledArmorMultiplier)));
 
     float const newMinDamage  = cInfo.baseData.baseMinDamage * cInfo.scaledDamageMultiplier;
     float const newMaxDamage  = cInfo.baseData.baseMaxDamage * cInfo.scaledDamageMultiplier;
@@ -879,7 +880,8 @@ void ApplyCreatureStats(Creature* creature, AutoBalanceCreatureInfo const& cInfo
         creature->SetModifierValue(UNIT_MOD_MANA, BASE_VALUE, static_cast<float>(newMaxMana));
     }
 
-    creature->SetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE, static_cast<float>(newArmor));
+    // The core adds BASE_VALUE to create resistance before applying armor auras.
+    creature->SetCreateResistance(SPELL_SCHOOL_NORMAL, newArmor);
     creature->UpdateArmor();
 
     creature->SetModifierValue(UNIT_MOD_HEALTH, BASE_VALUE, static_cast<float>(newMaxHealth));
@@ -947,7 +949,7 @@ void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo)
         creature->SetModifierValue(UNIT_MOD_MANA, BASE_VALUE, static_cast<float>(cInfo.baseData.baseMana));
     }
 
-    creature->SetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE, static_cast<float>(cInfo.baseData.baseArmor));
+    creature->SetCreateResistance(SPELL_SCHOOL_NORMAL, cInfo.baseData.baseArmor);
     creature->UpdateArmor();
 
     creature->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, cInfo.baseData.baseMinDamage);

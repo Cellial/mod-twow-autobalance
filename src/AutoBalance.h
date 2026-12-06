@@ -203,7 +203,7 @@ struct CreatureBaseData
 {
     uint32 baseHealth = 0;
     uint32 baseMana = 0;
-    uint32 baseArmor = 0;
+    int32 baseArmor = 0;
     float  baseMinDamage = 0.0f;
     float  baseMaxDamage = 0.0f;
     float  baseRangedMinDamage = 0.0f;

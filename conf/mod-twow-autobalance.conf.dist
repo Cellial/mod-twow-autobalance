@@ -196,6 +196,7 @@ AutoBalance.InflectionPoint.Boss.PerInstance = ""
 AutoBalance.StatModifier.Global = 1.0
 AutoBalance.StatModifier.Health = 1.0
 AutoBalance.StatModifier.Mana = 1.0
+# Armor multipliers of 0 preserve native armor for the matching stat profile.
 AutoBalance.StatModifier.Armor = 1.0
 AutoBalance.StatModifier.Damage = 1.0
 AutoBalance.StatModifier.CCDuration = 1.0

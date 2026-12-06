@@ -1259,6 +1259,14 @@ void AutoBalanceManager::OnCreatureRespawn(Creature* creature)
     if (CreatureInfoPtr cInfo = GetCreatureInfo(creature))
     {
         std::lock_guard<std::recursive_mutex> guard(cInfo->stateLock);
+        if (cInfo->isActive && cInfo->baseData.initialized && cInfo->entry == creature->GetEntry())
+        {
+            creature->SetCreateResistance(SPELL_SCHOOL_NORMAL, cInfo->baseData.baseArmor);
+            creature->UpdateArmor();
+            creature->SetRespawnDelay(cInfo->baseData.baseRespawnDelay);
+            if (cInfo->baseData.baseScale > 0.0f)
+                creature->SetObjectScale(cInfo->baseData.baseScale);
+        }
         cInfo->baseData = CreatureBaseData();
         cInfo->isActive = false;
         cInfo->wasAliveNowDead = false;
