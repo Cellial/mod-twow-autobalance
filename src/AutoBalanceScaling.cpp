@@ -699,6 +699,7 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
         cInfo.baseData.baseMana = cinfo->mana_min;
 
     cInfo.baseData.baseArmor = creature->GetCreateResistance(SPELL_SCHOOL_NORMAL);
+    cInfo.baseData.baseArmorModifier = creature->GetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE);
     cInfo.baseData.baseMinDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE);
     cInfo.baseData.baseMaxDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE);
     if (cInfo.baseData.baseMinDamage <= 0.0f && cinfo->dmg_min > 0.0f)
@@ -947,8 +948,9 @@ void ApplyCreatureStats(Creature* creature, AutoBalanceCreatureInfo const& cInfo
         creature->SetModifierValue(UNIT_MOD_MANA, BASE_VALUE, static_cast<float>(newMaxMana));
     }
 
-    // The core adds BASE_VALUE to create resistance before applying armor auras.
-    creature->SetCreateResistance(SPELL_SCHOOL_NORMAL, newArmor);
+    // SetCreateResistance is protected on Unit; offset UNIT_MOD_ARMOR BASE_VALUE by the armor delta before UpdateArmor.
+    creature->SetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE,
+        cInfo.baseData.baseArmorModifier + (static_cast<float>(newArmor) - static_cast<float>(cInfo.baseData.baseArmor)));
     creature->UpdateArmor();
 
     creature->SetModifierValue(UNIT_MOD_HEALTH, BASE_VALUE, static_cast<float>(newMaxHealth));
@@ -1016,7 +1018,7 @@ void RestoreCreatureStats(Creature* creature, AutoBalanceCreatureInfo& cInfo)
         creature->SetModifierValue(UNIT_MOD_MANA, BASE_VALUE, static_cast<float>(cInfo.baseData.baseMana));
     }
 
-    creature->SetCreateResistance(SPELL_SCHOOL_NORMAL, cInfo.baseData.baseArmor);
+    creature->SetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE, cInfo.baseData.baseArmorModifier);
     creature->UpdateArmor();
 
     creature->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, cInfo.baseData.baseMinDamage);
