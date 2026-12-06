@@ -252,12 +252,26 @@ bool IsCreatureRelevant(Creature* creature)
     if (sABConfig.IsCreatureDisabled(creature->GetEntry()))
         return false;
 
-    // Player pets and totems
-    if (creature->IsPet() || creature->IsTotem())
+    // Player pets, orphaned pets, friendly-NPC pets, and totems
+    if (creature->IsTotem())
         return false;
 
-    if (creature->GetOwner() && creature->GetOwner()->IsPlayer())
+    if (Unit* owner = creature->GetOwner())
+    {
+        if (owner->IsPlayer())
+            return false;
+
+        if (owner->IsCreature())
+        {
+            Creature* ownerCreature = static_cast<Creature*>(owner);
+            if (IsCreatureFriendlyToAnyPlayer(ownerCreature, map) && !IsBoss(ownerCreature))
+                return false;
+        }
+    }
+    else if (creature->IsPet())
+    {
         return false;
+    }
 
     CreatureInfo const* cinfo = creature->GetCreatureInfo();
     if (!cinfo)
@@ -616,7 +630,10 @@ void InitializeCreatureBaseData(Creature* creature, AutoBalanceCreatureInfo& cIn
     if (cInfo.baseData.baseMana == 0)
         cInfo.baseData.baseMana = cinfo->mana_min;
 
-    cInfo.baseData.baseArmor = cinfo->armor;
+    float const nativeBaseArmor = creature->GetModifierValue(UNIT_MOD_ARMOR, BASE_VALUE);
+    cInfo.baseData.baseArmor = (nativeBaseArmor > 0.0f)
+        ? static_cast<uint32>(std::round(nativeBaseArmor))
+        : cinfo->armor;
     cInfo.baseData.baseMinDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE);
     cInfo.baseData.baseMaxDamage = creature->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE);
     if (cInfo.baseData.baseMinDamage <= 0.0f && cinfo->dmg_min > 0.0f)

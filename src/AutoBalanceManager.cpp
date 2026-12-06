@@ -1094,8 +1094,8 @@ void AutoBalanceManager::OnCreatureAdd(Creature* creature)
         uint8 const creatureLevel = cInfo->unmodifiedLevel;
 
         auto const context = AutoBalanceScaling::GetMapScalingContext(map);
-        bool const isTempSummon = creature->IsTemporarySummon();
-        if (!isTempSummon)
+        bool const isSummon = creature->IsTemporarySummon() || creature->IsPet();
+        if (!isSummon)
         {
             bool creatureBoundsChanged = false;
             if (mapInfo->lowestCreatureLevel == 0 || creatureLevel < mapInfo->lowestCreatureLevel)
@@ -1501,6 +1501,19 @@ void AutoBalanceManager::OnUnitEnterCombat(Unit* unit, Unit* victim)
     MapInfoPtr mapInfo = GetMapInfo(map);
     if (!mapInfo)
         return;
+
+    if (unit->IsCreature())
+    {
+        Creature* c = static_cast<Creature*>(unit);
+        if (!IsCreatureScaled(c))
+            OnCreatureAdd(c);
+    }
+    if (victim && victim->IsCreature())
+    {
+        Creature* c = static_cast<Creature*>(victim);
+        if (!IsCreatureScaled(c))
+            OnCreatureAdd(c);
+    }
 
     if (unit->IsPlayer() || (victim && victim->IsPlayer()))
     {
