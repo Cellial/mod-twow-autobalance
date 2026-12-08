@@ -1,20 +1,15 @@
 # mod-twow-autobalance for TortoiseWoW / Turtle WoW
 
-![mod-twow-autobalance](mod-twow-autobalance.jpg)
-
-Vanilla 1.12.1 port of **mod-autobalance** for **TortoiseWoW** and **Turtle WoW** (client 1.18.1.7272), extended with live **Difficulty Presets**, live `-3..+3` level shift & dynamic floor/ceiling overrides, and the companion **`Turtle_AutoBalance`** 1.12.1 addon.
+Vanilla 1.12.1 port of Azerothcore's **mod-autobalance** for **TortoiseWoW**.
 
 ---
 
 ## 1. Overview
 
-`mod-twow-autobalance` dynamically adjusts dungeon and raid encounters for solo players, small parties, and raids (with or without `TortoiseBots` PlayerBots). It scales creature levels, health, mana, armor, damage, crowd-control duration, attack speed, visual scale, respawn timing, and rewards while keeping `tortoise-wow` and `TortoiseBots` completely untouched.
+`mod-twow-autobalance` dynamically adjusts dungeon and raid encounters for solo players, small parties, and raids (with or without `TortoiseBots` PlayerBots). It scales creature levels, health, mana, armor, damage, crowd-control duration, and optionally rewards while keeping `tortoise-wow` and `TortoiseBots` completely untouched.
 
 ### Key Highlights
 - **Non-Intrusive & Zero-SQL**: Uses native `UnitScript`, `PlayerScript`, `AllMapScript`, `WorldScript`, `LootScript`, and `AllCommandScript` hooks with zero core patches and no SQL migrations.
-- **4 Built-In Difficulty Presets + Custom Slots**: Stepped **Preset Slider** switching between **Traveler**, **Adventurer** (Normal Vanilla default), **Veteran** (+35% extra drop chance), and **Heroic** (+75% extra drop chance), plus optional admin custom slots `4..9` via `AutoBalance.Preset.<4..9>.*`.
-- **Direct Vanilla-Aligned Rewards**: Presets apply their XP, Gold, Reputation, and fractional Extra Drop Chance multipliers directly without extra checkbox toggles (`Adventurer` = `1.00x` Normal Vanilla).
-- **Live `-3` to `+3` Level Shift & Dynamic Floor/Ceiling**: Real-time creature level shift slider (`-3..+3`) and `Floor` (`0..5`) / `Ceiling` (`0..3`) overrides compatible with `mod-twow-item-level-scaling` (`ItemScaling.Dynamic.Floor.*` / `Ceiling.*` and `-3..+3` variance).
 - **Dynamic Zero-Relog Switching**: Change presets, rates, or level controls mid-run without restarting the server or relogging; in-combat creatures defer stat mutations cleanly until combat exits.
 - **Companion `Turtle_AutoBalance` 1.12.1 Addon**: Strict Lua 5.0 UI (`.ab` requests with `TW_AB` replies, compatible with protocol v2 and v3) opened via `/abui`, `/autobalance`, `/ab`, or the minimap button, with hover tooltips across every option and Live Tuning control.
 - **PlayerBots (`TortoiseBots`) Compatible**: Headless bot weighting (`AutoBalance.CountBots`, `AutoBalance.BotWeight`) and automatic chat/packet suppression for bots.
@@ -149,4 +144,4 @@ Preset and player-tuning multipliers compose multiplicatively on top of the base
 ## 8. Credits
 
 - Based on the original AzerothCore `mod-autobalance` module by **VAS**, **CVMagic**, and the **AzerothCore Community**.
-- Adapted and extended for TortoiseWoW / Turtle WoW (Vanilla 1.12.1 / client 1.18.1.7272).
+- Adapted and extended for TortoiseWoW / Turtle WoW (Vanilla 1.12.1 / client 1.18.1.7272) by **Ildourol**.
